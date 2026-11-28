@@ -1,0 +1,13 @@
+.venv/
+.env
+.secrets/
+.logs/
+.pytest_cache/
+.coverage*
+.ruff_cache/
+__pycache__/
+*.py[cod]
+medallion/
+data/medallion/
+lake/
+/.regime-engine-archive/

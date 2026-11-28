@@ -1,0 +1,1349 @@
+from __future__ import annotations
+
+import csv
+import fcntl
+import gzip
+import json
+import logging
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+import psycopg
+import pytest
+
+import regime_engine.migration_cli as migration_cli
+import regime_engine.summary_migration as migration
+from regime_engine.config import DatabaseSettings
+from regime_engine.locking import compute_lock
+from regime_engine.medallion import _json_value, content_sha256, inference_history, sha256_file
+from regime_engine.publisher import make_records, publish_models
+
+
+def _states(k: int = 4) -> pd.DataFrame:
+    timestamps = pd.to_datetime(["2026-11-17", "2026-11-18"], utc=True)
+    probabilities = np.full((2, k), 0.2 / (k - 1), dtype=float)
+    probabilities[0, 0] = 0.8
+    probabilities[1, 1] = 0.8
+    return pd.DataFrame(
+        {
+            "timestamp_m1": timestamps,
+            "available_at_utc": timestamps + pd.Timedelta(days=1),
+            "feature": [0.1, 0.2],
+            **{
+                f"filtered_probability_state_{state}": probabilities[:, state] for state in range(k)
+            },
+            "selected_state": [0, 1],
+            "confidence": probabilities.max(axis=1),
+            "entropy": -np.sum(probabilities * np.log(probabilities), axis=1),
+            "predictive_log_likelihood": [-1.2, -0.7],
+        }
+    )
+
+
+def _gold_pair(suffix: str = ""):
+    output = {4: {}, 5: {}}
+    state_rows = {4: [], 5: []}
+    legacy_rows = {4: [], 5: []}
+    for k in (4, 5):
+        estimate_id = f"estimate-k{k}{suffix}"
+        states = _states(k)
+        summary = {
+            "estimate_id": estimate_id,
+            "estimate_ids": {"4": f"estimate-k4{suffix}", "5": f"estimate-k5{suffix}"},
+            "as_of_date": "2026-11-24",
+            "k": k,
+            "model_id": f"model-k{k}",
+            "feature_names": ["feature"],
+            "feature_tuple_sha256": f"tuple-{k}",
+            "feature_policy_sha256": "policy-hash",
+            "source_sha256": "shared-source",
+            "code_sha256": "code-hash",
+            "model_config_sha256": "config-hash",
+            "observations": len(states),
+            "train_log_likelihood": -2.4,
+            "gold_estimate_manifest_path": (
+                f"gold/_metadata/regime_engine/estimate_id={estimate_id}/manifest.parquet"
+            ),
+            "gold_estimate_manifest_sha256": "a" * 64,
+        }
+        inference = inference_history(states)
+        summary["inference"] = inference
+        summary["inference_sha256"] = inference["sha256"]
+        output[k][estimate_id] = migration.GoldEstimate(summary, states)
+        expected = make_records(summary, states, date.fromisoformat(summary["as_of_date"]))[0]
+        now = datetime(2026, 11, 27, tzinfo=UTC)
+        header = {
+            key: value
+            for key, value in summary.items()
+            if key not in {"inference", "inference_sha256"}
+        } | {"record_type": "summary"}
+        legacy_rows[k].append(
+            migration.PublishedRow(
+                estimate_id,
+                0,
+                date(2026, 11, 24),
+                "summary",
+                None,
+                content_sha256(header),
+                json.dumps(header),
+                now,
+            )
+        )
+        for index, observation in enumerate(states.to_dict(orient="records"), 1):
+            payload = {"record_type": "state", **_json_value(observation)}
+            legacy_rows[k].append(
+                migration.PublishedRow(
+                    estimate_id,
+                    index,
+                    date(2026, 11, 24),
+                    "state",
+                    observation["timestamp_m1"].to_pydatetime(),
+                    content_sha256(payload),
+                    json.dumps(payload),
+                    now,
+                )
+            )
+        state_rows[k] = [
+            migration.PublishedRow(
+                estimate_id,
+                0,
+                date(2026, 11, 24),
+                "summary",
+                None,
+                expected[3],
+                json.dumps(expected[4]),
+                now,
+            )
+        ]
+    return output, legacy_rows, state_rows
+
+
+def test_verify_published_state_rows_against_gold_and_prepare_one_summary() -> None:
+    gold, legacy, _ = _gold_pair()
+
+    staged, row_count, is_summary_only = migration._verify_published_rows(gold, legacy)
+
+    assert row_count == 6
+    assert not is_summary_only
+    assert set(staged[4]) == {"estimate-k4"}
+    assert len(staged[4]["estimate-k4"][0]["inference"]["observations"]) == 2
+
+
+def test_verify_existing_summary_rows_and_reject_corrupt_or_mixed_history() -> None:
+    gold, legacy, summary_rows = _gold_pair()
+    staged, row_count, is_summary_only = migration._verify_published_rows(gold, summary_rows)
+    assert row_count == 2 and is_summary_only
+    assert staged[5]["estimate-k5"][0]["record_type"] == "summary"
+
+    mixed = {4: summary_rows[4], 5: legacy[5]}
+    with pytest.raises(RuntimeError, match="partially migrated mixture"):
+        migration._verify_published_rows(gold, mixed)
+
+
+def test_verify_published_rows_rejects_database_estimate_missing_from_gold() -> None:
+    gold, rows, _ = _gold_pair()
+    unknown = rows[4][0]
+    rows[4][0] = migration.PublishedRow(**{**unknown.__dict__, "estimate_id": "unknown-estimate"})
+    with pytest.raises(RuntimeError, match="missing from Gold"):
+        migration._verify_published_rows(gold, rows)
+
+
+@pytest.mark.parametrize("summary_only", [False, True])
+def test_verify_rejects_individually_valid_rows_from_different_pairs(summary_only) -> None:
+    gold, legacy, summaries = _gold_pair()
+    other_gold, other_legacy, other_summaries = _gold_pair("-other")
+    rows = summaries if summary_only else legacy
+    other_rows = other_summaries if summary_only else other_legacy
+    migration._verify_published_rows(gold, rows)
+    migration._verify_published_rows(other_gold, other_rows)
+    combined_gold = {k: gold[k] | other_gold[k] for k in (4, 5)}
+
+    with pytest.raises(RuntimeError, match="K4/K5 pair IDs"):
+        migration._verify_published_rows(combined_gold, {4: rows[4], 5: other_rows[5]})
+
+
+def test_admin_script_stages_summaries_without_creating_database_archive_tables() -> None:
+    gold, _, _ = _gold_pair()
+    staged = {}
+    for k in (4, 5):
+        item = gold[k][f"estimate-k{k}"]
+        expected = make_records(item.summary, item.inference, date(2026, 11, 24))[0]
+        staged[k] = {
+            f"estimate-k{k}": (expected[4], expected[3], datetime(2026, 11, 27, tzinfo=UTC))
+        }
+
+    script = migration.build_admin_migration_script("regime_engine", staged, gold)
+
+    assert "COMMIT;" in script
+    assert "COPY summary_stage(" in script and "\\.\nDELETE FROM" in script
+    assert "CREATE TABLE regime_engine_archive" not in script
+    assert "k4_before_summary_only_v1" not in script
+    assert "k5_before_summary_only_v1" not in script
+    assert "k4_summary_only" in script and "k5_summary_only" in script
+    assert script.index("COPY summary_stage(") < script.index("DELETE FROM regime_engine.k4")
+    assert staged[4]["estimate-k4"][0]["inference"]["observations"][0]["timestamp_m1"]
+    with pytest.raises(ValueError, match="Unsafe PostgreSQL identifier"):
+        migration.build_admin_migration_script("regime_engine;drop", staged, gold)
+
+
+def test_csv_stage_quotes_nested_payload_without_changing_json() -> None:
+    payload = {"record_type": "summary", "note": 'a,b\nquoted "value"'}
+    encoded = migration._csv_row(
+        4, "estimate", "2026-11-24", "a" * 64, payload, datetime(2026, 11, 27, tzinfo=UTC)
+    )
+    row = next(csv.reader([encoded]))
+    assert row[0:4] == ["4", "estimate", "2026-11-24", "a" * 64]
+    assert json.loads(row[4]) == payload
+
+
+def test_load_gold_reads_only_verified_estimate_manifests(tmp_path: Path, monkeypatch) -> None:
+    catalog = tmp_path / "gold/_metadata/regime_engine/estimate_id=estimate-k4"
+    catalog.mkdir(parents=True)
+    (catalog / "manifest.parquet").touch()
+    item = migration.GoldEstimate({"k": 4}, _states(4))
+    monkeypatch.setattr(
+        migration, "load_existing_estimate", lambda *_: (item.summary, item.inference)
+    )
+
+    loaded = migration._load_gold(tmp_path)[4]["estimate-k4"]
+    assert loaded.summary == item.summary
+    pd.testing.assert_frame_equal(loaded.inference, item.inference)
+
+
+@pytest.mark.parametrize(
+    ("index", "field"),
+    [
+        (0, "train_log_likelihood"),
+        (1, "predictive_log_likelihood"),
+        (0, "record_sha256"),
+        (1, "record_sha256"),
+        (0, "gold_estimate_manifest_sha256"),
+        (1, "selected_state"),
+    ],
+)
+def test_apply_rejects_legacy_payload_or_hash_mutation_before_writes(
+    monkeypatch, tmp_path: Path, index: int, field: str
+) -> None:
+    gold, rows, _ = _gold_pair()
+    row = rows[4][index]
+    payload = json.loads(row.payload)
+    if field == "record_sha256":
+        rows[4][index] = replace(row, record_sha256="b" * 64)
+    else:
+        payload[field] = True if field == "selected_state" else 0
+        # Even a payload with a recomputed hash must agree with verified Gold.
+        rows[4][index] = replace(
+            row, payload=json.dumps(payload), record_sha256=content_sha256(payload)
+        )
+    settings = _mock_preflight(monkeypatch, tmp_path, gold, rows)
+    monkeypatch.setattr(migration, "_admin_transaction", _unexpected_write)
+    monkeypatch.setattr(migration, "migrate_gold_summaries", _unexpected_write)
+
+    with pytest.raises(RuntimeError, match="differs from Gold"):
+        migration.run_summary_migration(
+            settings, apply=True, admin_container="postgres", logger=logging.getLogger()
+        )
+
+
+def test_verify_payload_preserves_jsonb_number_precision() -> None:
+    assert migration._payload_matches('{"n": 0.0000001}', {"n": 1e-7})
+    assert not migration._payload_matches('{"n": 0.100000000000000001}', {"n": 0.1})
+    assert not migration._payload_matches('{"n": true}', {"n": 1})
+
+
+@pytest.mark.parametrize("partner_present", [False, True])
+def test_apply_rejects_incomplete_cutoff_pairs_before_writes(
+    monkeypatch, tmp_path: Path, partner_present: bool
+) -> None:
+    gold, rows, _ = _gold_pair()
+    rows[5] = (
+        [replace(row, published_at=row.published_at + timedelta(seconds=1)) for row in rows[5]]
+        if partner_present
+        else []
+    )
+    settings = _mock_preflight(monkeypatch, tmp_path, gold, rows)
+    monkeypatch.setattr(migration, "_admin_transaction", _unexpected_write)
+    monkeypatch.setattr(migration, "migrate_gold_summaries", _unexpected_write)
+
+    with pytest.raises(RuntimeError, match="incomplete K4/K5 cutoff pairs"):
+        migration.run_summary_migration(
+            settings, apply=True, admin_container="postgres", logger=logging.getLogger()
+        )
+
+
+def _unexpected_write(*_args, **_kwargs):
+    pytest.fail("Migration attempted a write")
+
+
+def _mock_preflight(monkeypatch, root, gold, rows):
+    @contextmanager
+    def connect(_):
+        yield object()
+
+    def read_database(*_, bind_database=None):
+        session = migration.PreflightSession(bind_database, 123, 456) if bind_database else None
+        return migration.DatabaseSnapshot(rows, {4: "a" * 64, 5: "b" * 64}, session)
+
+    monkeypatch.setattr(migration, "_connect_database", connect)
+    monkeypatch.setattr(migration, "_load_gold", lambda _: gold)
+    monkeypatch.setattr(migration, "_read_database_rows", read_database)
+    monkeypatch.setattr(
+        migration,
+        "_write_preflight_archive",
+        lambda *_: root.parent / "preflight-row-archive.jsonl.gz",
+    )
+    return SimpleNamespace(
+        medallion_dir=root,
+        destination_schema="regime_engine",
+        destination=SimpleNamespace(database="destination"),
+    )
+
+
+def test_dry_run_uses_verified_rows_without_writes(monkeypatch, tmp_path: Path) -> None:
+    gold, rows, _ = _gold_pair()
+    settings = _mock_preflight(monkeypatch, tmp_path, gold, rows)
+    monkeypatch.setattr(migration, "_bind_preflight_session", _unexpected_write)
+    monkeypatch.setattr(migration, "_admin_transaction", _unexpected_write)
+    monkeypatch.setattr(migration, "migrate_gold_summaries", _unexpected_write)
+
+    outcome = migration.run_summary_migration(
+        settings, apply=False, admin_container="postgres", logger=logging.getLogger()
+    )
+
+    assert outcome == migration.MigrationSummary(2, 6, 4, 1, 1, False)
+    assert not (tmp_path / "lake-locks").exists()
+
+
+def test_preflight_row_archive_is_private_and_readback_verified(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _, rows, _ = _gold_pair()
+    home = tmp_path / "private-home"
+    root = tmp_path / "lake"
+    snapshot = migration.DatabaseSnapshot(rows, {4: "a" * 64, 5: "b" * 64})
+    monkeypatch.setattr(Path, "home", classmethod(lambda _: home))
+
+    archive = migration._write_preflight_archive(root, "destination", "regime_engine", snapshot)
+
+    expected = [migration._serialized_published_row(k, row) for k in (4, 5) for row in rows[k]]
+    with gzip.open(archive, "rt", encoding="utf-8") as stream:
+        assert [json.loads(line) for line in stream] == expected
+    manifest = json.loads(archive.with_suffix(archive.suffix + ".json").read_text())
+    assert manifest["tables"] == {
+        "k4": {"rows": len(rows[4]), "sha256": "a" * 64},
+        "k5": {"rows": len(rows[5]), "sha256": "b" * 64},
+    }
+    assert not archive.is_relative_to(root)
+    assert archive.stat().st_mode & 0o077 == 0
+    assert archive.parent.stat().st_mode & 0o077 == 0
+
+
+def test_preflight_archive_syncs_installed_archive_and_manifest_directory(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _, rows, _ = _gold_pair()
+    home = tmp_path / "private-home"
+    root = tmp_path / "lake"
+    snapshot = migration.DatabaseSnapshot(rows, {4: "a" * 64, 5: "b" * 64})
+    monkeypatch.setattr(Path, "home", classmethod(lambda _: home))
+    original_fsync = migration.os.fsync
+    synced_directory_contents: list[tuple[Path, Path]] = []
+
+    def checking_fsync(fd: int) -> None:
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            synced_dir = Path(os.readlink(f"/proc/self/fd/{fd}"))
+            archive_files = list(synced_dir.glob("legacy-rows-*.jsonl.gz"))
+            assert len(archive_files) == 1
+            archive = archive_files[0]
+            manifest = archive.with_suffix(archive.suffix + ".json")
+            manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+            assert manifest_data["archive_sha256"] == migration.sha256_file(archive)
+            synced_directory_contents.append((archive, manifest))
+        original_fsync(fd)
+
+    monkeypatch.setattr(migration.os, "fsync", checking_fsync)
+
+    archive = migration._write_preflight_archive(root, "destination", "regime_engine", snapshot)
+
+    assert synced_directory_contents == [(archive, archive.with_suffix(archive.suffix + ".json"))]
+
+
+def test_preflight_refuses_to_report_summary_only_while_archive_schema_exists(
+    monkeypatch, tmp_path: Path
+) -> None:
+    gold, rows, _ = _gold_pair()
+    settings = _mock_preflight(monkeypatch, tmp_path, gold, rows)
+    read_database = migration._read_database_rows
+
+    def with_archive_schema(*args, **kwargs):
+        return replace(read_database(*args, **kwargs), archive_schema_exists=True)
+
+    monkeypatch.setattr(migration, "_read_database_rows", with_archive_schema)
+
+    with pytest.raises(RuntimeError, match="regime_engine_archive schema still contains"):
+        migration.run_summary_migration(
+            settings, apply=False, admin_container="postgres", logger=logging.getLogger()
+        )
+
+
+def test_apply_waits_for_compute_lock_and_holds_it_through_verification(
+    monkeypatch, tmp_path: Path
+) -> None:
+    gold, rows, summaries = _gold_pair()
+    settings = _mock_preflight(monkeypatch, tmp_path, gold, rows)
+    lock_attempted = threading.Event()
+    preflight_started = threading.Event()
+    observations = []
+
+    @contextmanager
+    def observed_lock(root):
+        lock_attempted.set()
+        with compute_lock(root):
+            yield
+
+    def assert_locked(stage):
+        path = tmp_path / "lake-locks" / "regime-engine-compute.lock"
+        with path.open("rb") as stream, pytest.raises(BlockingIOError):
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        observations.append(stage)
+
+    def load_gold(_):
+        assert_locked("Gold check")
+        preflight_started.set()
+        return gold
+
+    snapshots = iter([rows, summaries])
+
+    def read_database(*_, bind_database=None, verify_session=None):
+        assert_locked("database check")
+        session = migration.PreflightSession(bind_database, 123, 456) if bind_database else None
+        if session is None:
+            assert verify_session == migration.PreflightSession("destination", 123, 456)
+        return migration.DatabaseSnapshot(next(snapshots), {4: "a" * 64, 5: "b" * 64}, session)
+
+    @contextmanager
+    def admin(*_):
+        assert_locked("admin preflight")
+        yield SimpleNamespace(write=lambda _: assert_locked("admin cutover"))
+
+    monkeypatch.setattr(migration, "compute_lock", observed_lock)
+    monkeypatch.setattr(migration, "_load_gold", load_gold)
+    monkeypatch.setattr(migration, "_read_database_rows", read_database)
+    monkeypatch.setattr(migration, "_admin_transaction", admin)
+    monkeypatch.setattr(migration, "migrate_gold_summaries", lambda _: assert_locked("conversion"))
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with compute_lock(tmp_path):
+            future = executor.submit(
+                migration.run_summary_migration,
+                settings,
+                apply=True,
+                admin_container="postgres",
+                logger=logging.getLogger(),
+            )
+            assert lock_attempted.wait(timeout=5)
+            assert not preflight_started.wait(timeout=0.05)
+        assert future.result(timeout=5) == migration.MigrationSummary(2, 2, 0, 1, 1, True)
+
+    assert observations == [
+        "Gold check",
+        "database check",
+        "admin preflight",
+        "conversion",
+        "Gold check",
+        "admin cutover",
+        "database check",
+    ]
+
+
+@pytest.fixture
+def postgres_targets(tmp_path: Path, monkeypatch):
+    pg_config = shutil.which("pg_config")
+    if pg_config is None or os.geteuid() == 0:
+        pytest.skip("Requires local PostgreSQL server tools and a non-root user")
+    bindir = Path(subprocess.check_output([pg_config, "--bindir"], text=True).strip())
+    if any(not (bindir / command).is_file() for command in ("initdb", "pg_ctl", "psql")):
+        pytest.skip("Requires local PostgreSQL server tools")
+
+    monkeypatch.delenv("PGHOSTADDR", raising=False)
+    monkeypatch.delenv("PGSERVICE", raising=False)
+
+    def start(data, socket):
+        subprocess.run(
+            [
+                bindir / "initdb",
+                "-D",
+                data,
+                "-U",
+                "postgres",
+                "-A",
+                "trust",
+                "--no-locale",
+                "-E",
+                "UTF8",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        subprocess.run(
+            [
+                bindir / "pg_ctl",
+                "-D",
+                data,
+                "-l",
+                data / "server.log",
+                "-o",
+                f"-c listen_addresses='' -k {socket}",
+                "-w",
+                "start",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    with tempfile.TemporaryDirectory(prefix="summary-test-pg-") as sockets:
+        socket_dir = Path(sockets)
+        clusters = {}
+        try:
+            for name in ("expected", "other"):
+                socket = socket_dir / name
+                socket.mkdir()
+                data = tmp_path / name
+                start(data, socket)
+                clusters[name] = (data, socket)
+                with psycopg.connect(
+                    host=str(socket),
+                    port=5432,
+                    user="postgres",
+                    dbname="postgres",
+                    autocommit=True,
+                ) as admin:
+                    admin.execute("CREATE ROLE regime_writer LOGIN")
+                    admin.execute("CREATE DATABASE destination")
+            bin_dir = tmp_path / "bin"
+            bin_dir.mkdir()
+            docker = bin_dir / "docker"
+            docker.write_text(
+                "#!/bin/sh\n"
+                '[ "$1" = exec ] && [ "$2" = -i ] && [ "$3" = -- ] || exit 2\n'
+                'export PGHOST="$SUMMARY_TEST_POSTGRES_SOCKETS/$4" PGPORT=5432\n'
+                "shift 4\n"
+                'exec "$@"\n'
+            )
+            docker.chmod(0o700)
+            monkeypatch.setenv("SUMMARY_TEST_POSTGRES_SOCKETS", sockets)
+            monkeypatch.setenv(
+                "PATH", os.pathsep.join([str(bin_dir), str(bindir), os.environ["PATH"]])
+            )
+            yield {name: str(socket) for name, (_, socket) in clusters.items()}
+        finally:
+            for data, _ in clusters.values():
+                subprocess.run(
+                    [bindir / "pg_ctl", "-D", data, "-m", "immediate", "-w", "stop"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+
+
+def _seed_legacy_gold(root, gold, rows):
+    manifests = []
+    for k, estimates in gold.items():
+        for estimate_id, item in estimates.items():
+            estimate_dir = root / "gold" / f"dataset_id={estimate_id}"
+            estimate_dir.mkdir(parents=True)
+            summary_row = rows[k][0]
+            payload = json.loads(summary_row.payload)
+            manifest_path = root / payload["gold_estimate_manifest_path"]
+            manifest_path.parent.mkdir(parents=True)
+
+            legacy_summary = {
+                key: value
+                for key, value in payload.items()
+                if key
+                not in {
+                    "gold_estimate_manifest_path",
+                    "gold_estimate_manifest_sha256",
+                    "record_type",
+                }
+            }
+            (estimate_dir / "params.json").write_text(json.dumps(legacy_summary))
+            pd.DataFrame([legacy_summary]).to_parquet(estimate_dir / "params.parquet")
+            item.inference.to_parquet(estimate_dir / "timeline.parquet")
+            pd.DataFrame({"horizon": [1]}).to_parquet(estimate_dir / "forecast.parquet")
+            (estimate_dir / "model.joblib").write_bytes(b"synthetic model")
+            artifacts = [
+                ("model_parameters_json", "params.json", "regime-model-summary-json.v1"),
+                ("model_parameters", "params.parquet", "regime-model-summary.v1"),
+                ("state_timeline", "timeline.parquet", "filtered-state-timeline.v1"),
+                ("forecast", "forecast.parquet", "regime-forecast-moments.v1"),
+                ("serialized_model", "model.joblib", "hmmlearn-gaussian-hmm.v1"),
+            ]
+            records = []
+            for role, name, version in artifacts:
+                artifact = estimate_dir / name
+                records.append(
+                    {
+                        "estimate_id": estimate_id,
+                        "k": k,
+                        "source_sha256": item.summary["source_sha256"],
+                        "feature_tuple_sha256": item.summary["feature_tuple_sha256"],
+                        "record_type": role,
+                        "path": artifact.relative_to(root).as_posix(),
+                        "sha256": sha256_file(artifact),
+                        "size_bytes": artifact.stat().st_size,
+                        "row_count": len(item.inference) if role == "state_timeline" else 1,
+                        "schema_version": version,
+                    }
+                )
+            pd.DataFrame(records).to_parquet(manifest_path, index=False)
+            payload["gold_estimate_manifest_sha256"] = sha256_file(manifest_path)
+            rows[k][0] = replace(
+                summary_row, record_sha256=content_sha256(payload), payload=json.dumps(payload)
+            )
+            manifests.append(manifest_path)
+    return manifests
+
+
+def _seed_run(root: Path, run_id: str = "run-pair") -> Path:
+    directory = root / "gold/_metadata/regime_engine" / f"run_id={run_id}"
+    directory.mkdir(parents=True)
+    (directory / "run.json").write_text(
+        json.dumps(
+            {
+                "run_id": run_id,
+                "as_of_date": "2026-11-24",
+                "estimate_ids": {"4": "estimate-k4", "5": "estimate-k5"},
+                "source_sha256": "shared-source",
+                "completed_ks": [4, 5],
+                "lineage": {
+                    "feature_tuple_sha256_by_k": {"4": "tuple-4", "5": "tuple-5"},
+                    "feature_policy_sha256": "policy-hash",
+                    "code_sha256": "code-hash",
+                    "model_config_sha256": "config-hash",
+                },
+            }
+        )
+    )
+    return directory
+
+
+def test_legacy_pair_is_resolved_from_verified_run_lineage(tmp_path: Path) -> None:
+    gold, rows, _ = _gold_pair()
+    for k in (4, 5):
+        payload = json.loads(rows[k][0].payload)
+        del payload["estimate_ids"]
+        rows[k][0] = replace(
+            rows[k][0], record_sha256=content_sha256(payload), payload=json.dumps(payload)
+        )
+    _seed_legacy_gold(tmp_path, gold, rows)
+    run_path = _seed_run(tmp_path) / "run.json"
+
+    for migrated in (False, True):
+        if migrated:
+            migration.migrate_gold_summaries(tmp_path)
+        loaded = migration._load_gold(tmp_path)
+        assert migration._verify_published_rows(loaded, rows)[1:] == (6, False)
+
+    metadata = json.loads(run_path.read_text())
+    metadata["lineage"]["feature_tuple_sha256_by_k"]["5"] = "wrong-feature-tuple"
+    run_path.write_text(json.dumps(metadata))
+    with pytest.raises(RuntimeError, match="K4/K5 pair IDs differ"):
+        migration._verify_published_rows(migration._load_gold(tmp_path), rows)
+
+
+def _local_admin(host):
+    return psycopg.connect(host=host, port=5432, user="postgres", dbname="destination")
+
+
+def _seed_postgres(host, rows):
+    sql_path = Path(__file__).resolve().parents[1] / "migrations" / "001_regime_engine.sql"
+    with _local_admin(host) as admin:
+        admin.execute(sql_path.read_text())
+        for k, estimates in rows.items():
+            for row in estimates:
+                admin.execute(
+                    f"INSERT INTO regime_engine.k{k} VALUES (%s,%s,%s,%s,%s,%s,%s::jsonb,%s)",
+                    (
+                        row.estimate_id,
+                        row.row_index,
+                        row.as_of_date,
+                        row.record_type,
+                        row.observation_ts,
+                        row.record_sha256,
+                        row.payload,
+                        row.published_at,
+                    ),
+                )
+
+
+def test_compact_table_migration_is_idempotent_and_keeps_date_index(postgres_targets) -> None:
+    host = postgres_targets["expected"]
+    migration_sql = (
+        Path(__file__).resolve().parents[1] / "migrations" / "006_compact_summary_table.sql"
+    ).read_text()
+    inference_hash = "a" * 64
+    payload = json.dumps(
+        {
+            "record_type": "summary",
+            "observations": 1,
+            "inference_sha256": inference_hash,
+            "inference": {
+                "schema_version": "regime-inference-summary.v1",
+                "sha256": inference_hash,
+                "observations": [{"timestamp_m1": "2026-11-24T00:00:00+00:00"}],
+            },
+        }
+    )
+    with _local_admin(host) as admin:
+        admin.execute(
+            Path(__file__)
+            .resolve()
+            .parents[1]
+            .joinpath("migrations/001_regime_engine.sql")
+            .read_text()
+        )
+        for k in (4, 5):
+            admin.execute(
+                f"INSERT INTO regime_engine.k{k} "
+                "(estimate_id,row_index,as_of_date,record_type,record_sha256,payload) "
+                "VALUES (%s,0,%s,'summary',%s,%s::jsonb)",
+                (f"compact-k{k}", date(2026, 11, 24), inference_hash, payload),
+            )
+        admin.execute(migration_sql)
+        admin.execute(migration_sql)
+        snapshot = migration._read_database_rows(admin, "regime_engine")
+        assert snapshot.compact_schema
+        assert snapshot.rows[4][0].row_index is None
+        assert snapshot.rows[5][0].observation_ts is None
+        assert len(snapshot.table_digests[4]) == 64
+        for k in (4, 5):
+            columns = admin.execute(
+                "SELECT attname FROM pg_attribute WHERE attrelid=%s::regclass "
+                "AND attnum>0 AND NOT attisdropped ORDER BY attnum",
+                (f"regime_engine.k{k}",),
+            ).fetchall()
+            assert [column[0] for column in columns] == [
+                "estimate_id",
+                "as_of_date",
+                "record_type",
+                "record_sha256",
+                "payload",
+                "published_at",
+            ]
+            indexes = admin.execute(
+                "SELECT indexname FROM pg_indexes "
+                "WHERE schemaname='regime_engine' AND tablename=%s",
+                (f"k{k}",),
+            ).fetchall()
+            assert f"k{k}_as_of_date_idx" in {index[0] for index in indexes}
+            assert not any("observation_ts" in index[0] for index in indexes)
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [
+        "wrong_date_index",
+        "descending_date_index",
+        "partial_date_index",
+        "nullable_published_at",
+        "null_published_at",
+        "wrong_published_at_type",
+    ],
+)
+def test_compact_table_migration_rejects_invalid_indexes_or_publication_times(
+    postgres_targets, defect: str
+) -> None:
+    host = postgres_targets["expected"]
+    migration_root = Path(__file__).resolve().parents[1] / "migrations"
+    migration_sql = (migration_root / "006_compact_summary_table.sql").read_text()
+    with _local_admin(host) as admin:
+        admin.execute((migration_root / "001_regime_engine.sql").read_text())
+        if defect == "wrong_date_index":
+            admin.execute("DROP INDEX regime_engine.k4_as_of_date_idx")
+            admin.execute("CREATE INDEX k4_as_of_date_idx ON regime_engine.k4 (record_type)")
+        elif defect == "partial_date_index":
+            admin.execute("DROP INDEX regime_engine.k4_as_of_date_idx")
+            admin.execute(
+                "CREATE INDEX k4_as_of_date_idx ON regime_engine.k4 (as_of_date) "
+                "WHERE record_type = 'summary'"
+            )
+        elif defect == "descending_date_index":
+            admin.execute("DROP INDEX regime_engine.k4_as_of_date_idx")
+            admin.execute("CREATE INDEX k4_as_of_date_idx ON regime_engine.k4 (as_of_date DESC)")
+        elif defect == "nullable_published_at":
+            admin.execute("ALTER TABLE regime_engine.k4 ALTER COLUMN published_at DROP NOT NULL")
+        elif defect == "wrong_published_at_type":
+            admin.execute("ALTER TABLE regime_engine.k4 ALTER COLUMN published_at DROP DEFAULT")
+            admin.execute(
+                "ALTER TABLE regime_engine.k4 ALTER COLUMN published_at TYPE text "
+                "USING published_at::text"
+            )
+        else:
+            admin.execute("ALTER TABLE regime_engine.k4 ALTER COLUMN published_at DROP NOT NULL")
+            admin.execute(
+                "INSERT INTO regime_engine.k4 "
+                "(estimate_id,row_index,as_of_date,record_type,record_sha256,payload,published_at) "
+                "VALUES ('null-published',0,%s,'summary',%s,%s::jsonb,NULL)",
+                (date(2026, 11, 24), "a" * 64, _compact_payload()),
+            )
+        admin.commit()
+
+        message = {
+            "wrong_date_index": "Unexpected definition.*as_of_date_idx",
+            "descending_date_index": "Unexpected definition.*as_of_date_idx",
+            "partial_date_index": "Unexpected definition.*as_of_date_idx",
+            "nullable_published_at": "published_at must be NOT NULL",
+            "null_published_at": "published_at (must be NOT NULL|cannot contain nulls)",
+            "wrong_published_at_type": "published_at must be NOT NULL timestamptz",
+        }[defect]
+        with pytest.raises(psycopg.errors.RaiseException, match=message):
+            admin.execute(migration_sql)
+        admin.rollback()
+
+
+@pytest.mark.parametrize("dependency", ["custom_check", "custom_index"])
+def test_compact_table_migration_rejects_unexpected_column_dependencies(
+    postgres_targets, dependency: str
+) -> None:
+    host = postgres_targets["expected"]
+    migration_sql = (
+        Path(__file__).resolve().parents[1] / "migrations" / "006_compact_summary_table.sql"
+    ).read_text()
+    with _local_admin(host) as admin:
+        admin.execute(
+            Path(__file__)
+            .resolve()
+            .parents[1]
+            .joinpath("migrations/001_regime_engine.sql")
+            .read_text()
+        )
+        for k in (4, 5):
+            admin.execute(
+                f"INSERT INTO regime_engine.k{k} "
+                "(estimate_id,row_index,as_of_date,record_type,record_sha256,payload) "
+                "VALUES (%s,0,%s,'summary',%s,%s::jsonb)",
+                (f"dependency-k{k}", date(2026, 11, 24), "a" * 64, _compact_payload()),
+            )
+        if dependency == "custom_check":
+            admin.execute(
+                "ALTER TABLE regime_engine.k4 ADD CONSTRAINT custom_row_index_check "
+                "CHECK (row_index >= 0)"
+            )
+        else:
+            admin.execute(
+                "CREATE INDEX custom_observation_date_idx "
+                "ON regime_engine.k4 (observation_ts, as_of_date)"
+            )
+        admin.commit()
+
+        with pytest.raises(psycopg.errors.RaiseException, match="Unexpected"):
+            admin.execute(migration_sql)
+        admin.rollback()
+        columns = admin.execute(
+            "SELECT attname FROM pg_attribute WHERE attrelid='regime_engine.k4'::regclass "
+            "AND attnum>0 AND NOT attisdropped ORDER BY attnum"
+        ).fetchall()
+        assert "row_index" in {column[0] for column in columns}
+        assert admin.execute("SELECT count(*) FROM regime_engine.k4").fetchone() == (1,)
+
+
+def test_compact_table_migration_rejects_modified_recognized_check_before_cutover(
+    postgres_targets,
+) -> None:
+    host = postgres_targets["expected"]
+    migration_root = Path(__file__).resolve().parents[1] / "migrations"
+    migration_sql = (migration_root / "006_compact_summary_table.sql").read_text()
+    with _local_admin(host) as admin:
+        admin.execute((migration_root / "001_regime_engine.sql").read_text())
+        admin.execute((migration_root / "005_summary_only_publication.sql").read_text())
+        admin.execute("ALTER TABLE regime_engine.k4 DROP CONSTRAINT k4_check")
+        admin.execute(
+            "ALTER TABLE regime_engine.k4 ADD CONSTRAINT k4_check CHECK ("
+            "((record_type = 'summary' AND row_index = 0 AND observation_ts IS NULL) OR "
+            "(record_type = 'state' AND row_index > 0 AND observation_ts IS NOT NULL)) "
+            "AND published_at > timestamptz '2000-01-01')"
+        )
+        admin.commit()
+        before = admin.execute(
+            "SELECT pg_get_constraintdef(oid, true) FROM pg_constraint "
+            "WHERE conrelid='regime_engine.k4'::regclass AND conname='k4_check'"
+        ).fetchone()[0]
+
+        with pytest.raises(
+            psycopg.errors.RaiseException,
+            match="Unexpected check constraint definitions.*k4",
+        ):
+            admin.execute(migration_sql)
+        admin.rollback()
+
+        after = admin.execute(
+            "SELECT pg_get_constraintdef(oid, true) FROM pg_constraint "
+            "WHERE conrelid='regime_engine.k4'::regclass AND conname='k4_check'"
+        ).fetchone()[0]
+        columns = admin.execute(
+            "SELECT attname FROM pg_attribute WHERE attrelid='regime_engine.k4'::regclass "
+            "AND attnum>0 AND NOT attisdropped ORDER BY attnum"
+        ).fetchall()
+        assert after == before
+        assert "row_index" in {column[0] for column in columns}
+
+
+def test_compact_table_migration_refuses_existing_state_archive(postgres_targets) -> None:
+    host = postgres_targets["expected"]
+    migration_sql = (
+        Path(__file__).resolve().parents[1] / "migrations" / "006_compact_summary_table.sql"
+    ).read_text()
+    with _local_admin(host) as admin:
+        admin.execute(
+            Path(__file__)
+            .resolve()
+            .parents[1]
+            .joinpath("migrations/001_regime_engine.sql")
+            .read_text()
+        )
+        admin.execute("CREATE SCHEMA regime_engine_archive")
+        admin.execute(
+            "CREATE TABLE regime_engine_archive.k4_before_summary_only_v1 "
+            "(record_type text NOT NULL)"
+        )
+        admin.execute(
+            "INSERT INTO regime_engine_archive.k4_before_summary_only_v1 VALUES ('state')"
+        )
+        admin.commit()
+        with pytest.raises(
+            psycopg.errors.RaiseException, match="archive schema must be exported and retired"
+        ):
+            admin.execute(migration_sql)
+        admin.rollback()
+        assert admin.execute(
+            "SELECT record_type FROM regime_engine_archive.k4_before_summary_only_v1"
+        ).fetchone() == ("state",)
+        assert admin.execute(
+            "SELECT attname FROM pg_attribute WHERE attrelid='regime_engine.k4'::regclass "
+            "AND attname='row_index' AND NOT attisdropped"
+        ).fetchone() == ("row_index",)
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [
+        "missing_primary_key",
+        "extra_column",
+        "wrong_date_index",
+        "descending_date_index",
+        "partial_date_index",
+        "nullable_published_at",
+        "null_published_at",
+        "wrong_published_at_type",
+    ],
+)
+def test_preflight_rejects_invalid_compact_table_shape(
+    postgres_targets, tmp_path: Path, monkeypatch, defect: str
+) -> None:
+    host = postgres_targets["expected"]
+    migration_root = Path(__file__).resolve().parents[1] / "migrations"
+    with _local_admin(host) as admin:
+        admin.execute((migration_root / "001_regime_engine.sql").read_text())
+        admin.execute((migration_root / "005_summary_only_publication.sql").read_text())
+        admin.execute((migration_root / "006_compact_summary_table.sql").read_text())
+        if defect == "missing_primary_key":
+            admin.execute("ALTER TABLE regime_engine.k4 DROP CONSTRAINT k4_pkey")
+        elif defect == "extra_column":
+            admin.execute("ALTER TABLE regime_engine.k4 ADD COLUMN unexpected text")
+        elif defect == "wrong_date_index":
+            admin.execute("DROP INDEX regime_engine.k4_as_of_date_idx")
+            admin.execute("CREATE INDEX k4_as_of_date_idx ON regime_engine.k4 (record_type)")
+        elif defect == "partial_date_index":
+            admin.execute("DROP INDEX regime_engine.k4_as_of_date_idx")
+            admin.execute(
+                "CREATE INDEX k4_as_of_date_idx ON regime_engine.k4 (as_of_date) "
+                "WHERE record_type = 'summary'"
+            )
+        elif defect == "descending_date_index":
+            admin.execute("DROP INDEX regime_engine.k4_as_of_date_idx")
+            admin.execute("CREATE INDEX k4_as_of_date_idx ON regime_engine.k4 (as_of_date DESC)")
+        elif defect in {"nullable_published_at", "null_published_at"}:
+            admin.execute("ALTER TABLE regime_engine.k4 ALTER COLUMN published_at DROP NOT NULL")
+            if defect == "null_published_at":
+                admin.execute(
+                    "INSERT INTO regime_engine.k4 "
+                    "(estimate_id,as_of_date,record_type,record_sha256,payload,published_at) "
+                    "VALUES ('null-published',%s,'summary',%s,%s::jsonb,NULL)",
+                    (date(2026, 11, 24), "a" * 64, _compact_payload()),
+                )
+        elif defect == "wrong_published_at_type":
+            admin.execute("ALTER TABLE regime_engine.k4 ALTER COLUMN published_at DROP DEFAULT")
+            admin.execute(
+                "ALTER TABLE regime_engine.k4 ALTER COLUMN published_at TYPE text "
+                "USING published_at::text"
+            )
+        admin.commit()
+
+    password = tmp_path / "password"
+    password.write_text("unused by local cluster")
+    password.chmod(0o600)
+    settings = SimpleNamespace(
+        medallion_dir=tmp_path / "lake",
+        destination_schema="regime_engine",
+        destination=DatabaseSettings(host, 5432, "destination", "regime_writer", password),
+    )
+    monkeypatch.setattr(migration, "_load_gold", lambda _: {4: {}, 5: {}})
+
+    with pytest.raises(
+        RuntimeError,
+        match=(
+            "unexpected|missing primary key|NOT NULL|null published_at|index definition|timestamptz"
+        ),
+    ):
+        migration.run_summary_migration(
+            settings, apply=False, admin_container="expected", logger=logging.getLogger()
+        )
+
+
+def _compact_payload() -> str:
+    digest = "a" * 64
+    return json.dumps(
+        {
+            "record_type": "summary",
+            "observations": 1,
+            "inference_sha256": digest,
+            "inference": {
+                "schema_version": "regime-inference-summary.v1",
+                "sha256": digest,
+                "observations": [{"timestamp_m1": "2026-11-24T00:00:00+00:00"}],
+            },
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "scenario", ["mismatched", "changed", "rollback", "interrupted", "success"]
+)
+def test_apply_postgres_destination_guard_and_atomic_cutover(
+    postgres_targets, monkeypatch, tmp_path: Path, scenario: str
+) -> None:
+    gold, rows, _ = _gold_pair()
+    target = postgres_targets["expected"]
+    other = postgres_targets["other"]
+    lake = tmp_path / "lake"
+    manifests = _seed_legacy_gold(lake, gold, rows)
+    receipt_path = _seed_run(lake) / "publication.json"
+    old_receipt = b'{"status":"published","rows_per_table":{"4":3,"5":3}}'
+    receipt_path.write_bytes(old_receipt)
+    failure_receipt = _seed_run(lake, "failed-run") / "publication.json"
+    failure_receipt.write_bytes(old_receipt.replace(b"published", b"publication_failed"))
+    original_manifests = [sha256_file(path) for path in manifests]
+    _seed_postgres(target, rows)
+    _seed_postgres(other, rows)
+
+    password = tmp_path / "password"
+    password.write_text("unused by local cluster")
+    password.chmod(0o600)
+    db = DatabaseSettings(target, 5432, "destination", "regime_writer", password)
+    settings = SimpleNamespace(
+        medallion_dir=lake, destination_schema="regime_engine", destination=db
+    )
+
+    def snapshot(host):
+        with _local_admin(host) as admin:
+            return migration._read_database_rows(admin, "regime_engine")
+
+    before_other = snapshot(other)
+    if scenario == "rollback":
+        with _local_admin(target) as admin:
+            admin.execute(
+                "ALTER TABLE regime_engine.k5 ADD CONSTRAINT reject_inference "
+                "CHECK (NOT (payload ? 'inference'))"
+            )
+    before_target = snapshot(target)
+    if scenario == "changed":
+        admin_transaction = migration._admin_transaction
+
+        @contextmanager
+        def change_rows_then_run(*args):
+            with _local_admin(target) as admin:
+                admin.execute(
+                    "UPDATE regime_engine.k4 SET record_sha256 = repeat('c', 64) "
+                    "WHERE row_index = 1"
+                )
+            with admin_transaction(*args) as stream:
+                yield stream
+
+        monkeypatch.setattr(migration, "_admin_transaction", change_rows_then_run)
+
+    def apply():
+        return migration.run_summary_migration(
+            settings,
+            apply=True,
+            admin_container="other" if scenario == "mismatched" else "expected",
+            logger=logging.getLogger(),
+        )
+
+    if scenario == "interrupted":
+        read_database = migration._read_database_rows
+
+        def interrupted_readback(*args, **kwargs):
+            if kwargs.get("verify_session") is not None:
+                raise RuntimeError("interrupted final readback")
+            return read_database(*args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(migration, "_read_database_rows", interrupted_readback)
+            with pytest.raises(RuntimeError, match="interrupted final readback"):
+                apply()
+        assert receipt_path.read_bytes() == old_receipt
+        assert all(len(records) == 1 for records in snapshot(target).rows.values())
+
+    if scenario in {"success", "interrupted"}:
+        assert apply() == migration.MigrationSummary(2, 2, 0, 1, 1, True)
+        assert [sha256_file(path) for path in manifests] != original_manifests
+        with _local_admin(target) as admin:
+            assert admin.execute(
+                "SELECT to_regclass('regime_engine_archive.k4_before_summary_only_v1'), "
+                "to_regclass('regime_engine_archive.k5_before_summary_only_v1')"
+            ).fetchone() == (None, None)
+        assert apply() == migration.MigrationSummary(2, 2, 0, 1, 1, True)
+    else:
+        with pytest.raises(RuntimeError) as caught:
+            apply()
+        diagnostics = "\n".join(caught.value.__notes__)
+        if scenario == "mismatched":
+            assert "target does not match read-only preflight" in diagnostics
+        elif scenario == "changed":
+            assert "K4 publication rows changed" in diagnostics
+        else:
+            assert "violates check constraint" in diagnostics
+        assert receipt_path.read_bytes() == old_receipt
+        if scenario != "rollback":
+            assert [sha256_file(path) for path in manifests] == original_manifests
+            assert not (tmp_path / ".regime-engine-archive").exists()
+        after = snapshot(target)
+        if scenario == "changed":
+            before_target.rows[4][1] = replace(before_target.rows[4][1], record_sha256="c" * 64)
+        assert after.rows == before_target.rows
+        with _local_admin(target) as admin:
+            assert admin.execute("SELECT to_regnamespace('regime_engine_archive')").fetchone() == (
+                None,
+            )
+    if scenario == "rollback":
+        with _local_admin(target) as admin:
+            admin.execute("ALTER TABLE regime_engine.k5 DROP CONSTRAINT reject_inference")
+        # PostgreSQL retained the legacy rows. The retry must verify them against
+        # the archive and publish the summaries for the already-converted Gold.
+        assert [sha256_file(path) for path in manifests] != original_manifests
+        assert apply() == migration.MigrationSummary(2, 2, 0, 1, 1, True)
+    if scenario in {"rollback", "interrupted", "success"}:
+        assert json.loads(receipt_path.read_bytes())["rows_per_table"] == {"4": 1, "5": 1}
+        archived = list(migration._external_archive_root(lake).rglob("run_id=run-pair/*.json"))
+        assert [path.read_bytes() for path in archived] == [old_receipt]
+    assert json.loads(failure_receipt.read_bytes())["rows_per_table"] == {"4": 3, "5": 3}
+    assert snapshot(other) == before_other
+    with _local_admin(other) as admin:
+        assert admin.execute("SELECT to_regnamespace('regime_engine_archive')").fetchone() == (
+            None,
+        )
+
+
+def test_legacy_cutover_rejects_cascade_foreign_key_without_deleting_data(
+    postgres_targets, tmp_path: Path, monkeypatch
+) -> None:
+    gold, rows, _ = _gold_pair()
+    host = postgres_targets["expected"]
+    lake = tmp_path / "lake"
+    manifests = _seed_legacy_gold(lake, gold, rows)
+    _seed_postgres(host, rows)
+    with _local_admin(host) as admin:
+        admin.execute(
+            "CREATE TABLE regime_engine.dependent_rows "
+            "(estimate_id text NOT NULL, row_index integer NOT NULL, "
+            "FOREIGN KEY (estimate_id,row_index) "
+            "REFERENCES regime_engine.k4(estimate_id,row_index) ON DELETE CASCADE)"
+        )
+        admin.execute("INSERT INTO regime_engine.dependent_rows VALUES ('estimate-k4',0)")
+        admin.commit()
+        before = migration._read_database_rows(admin, "regime_engine")
+    original_manifests = [sha256_file(path) for path in manifests]
+    monkeypatch.setattr(
+        migration,
+        "_write_preflight_archive",
+        lambda *_: tmp_path / "legacy-row-export.jsonl.gz",
+    )
+    password = tmp_path / "password"
+    password.write_text("unused by local cluster")
+    password.chmod(0o600)
+    settings = SimpleNamespace(
+        medallion_dir=lake,
+        destination_schema="regime_engine",
+        destination=DatabaseSettings(host, 5432, "destination", "regime_writer", password),
+    )
+
+    with pytest.raises(RuntimeError) as caught:
+        migration.run_summary_migration(
+            settings, apply=True, admin_container="expected", logger=logging.getLogger()
+        )
+
+    assert "inbound foreign keys" in "\n".join(caught.value.__notes__)
+    with _local_admin(host) as admin:
+        after = migration._read_database_rows(admin, "regime_engine")
+        assert admin.execute("SELECT count(*) FROM regime_engine.dependent_rows").fetchone() == (1,)
+    assert after.rows == before.rows
+    assert [sha256_file(path) for path in manifests] == original_manifests
+
+
+def test_partial_pair_retry_preserves_publication_time_and_passes_preflight(
+    postgres_targets, tmp_path: Path, monkeypatch
+) -> None:
+    gold, _, _ = _gold_pair()
+    host = postgres_targets["expected"]
+    migration_root = Path(__file__).resolve().parents[1] / "migrations"
+    with _local_admin(host) as admin:
+        admin.execute((migration_root / "001_regime_engine.sql").read_text())
+        admin.execute((migration_root / "005_summary_only_publication.sql").read_text())
+        admin.execute((migration_root / "006_compact_summary_table.sql").read_text())
+        k4 = gold[4]["estimate-k4"]
+        existing_record = make_records(
+            k4.summary, k4.inference, date.fromisoformat(k4.summary["as_of_date"])
+        )[0]
+        prior_time = datetime(2026, 11, 27, 19, 0, tzinfo=UTC)
+        admin.execute(
+            "INSERT INTO regime_engine.k4 "
+            "(estimate_id,as_of_date,record_type,record_sha256,payload,published_at) "
+            "VALUES (%s,%s,'summary',%s,%s::jsonb,%s)",
+            (
+                existing_record[0],
+                date.fromisoformat(k4.summary["as_of_date"]),
+                existing_record[3],
+                json.dumps(existing_record[4]),
+                prior_time,
+            ),
+        )
+        admin.commit()
+
+    password = tmp_path / "password"
+    password.write_text("unused by local cluster")
+    password.chmod(0o600)
+    destination = DatabaseSettings(host, 5432, "destination", "regime_writer", password)
+    publish_models(
+        destination,
+        "regime_engine",
+        date(2026, 11, 24),
+        {
+            k: (estimate.summary, estimate.inference)
+            for k, models in gold.items()
+            for estimate in models.values()
+        },
+    )
+    with _local_admin(host) as admin:
+        published_at = {
+            k: admin.execute(f"SELECT published_at FROM regime_engine.k{k}").fetchone()[0]
+            for k in (4, 5)
+        }
+        assert published_at == {4: prior_time, 5: prior_time}
+
+    monkeypatch.setattr(migration, "_load_gold", lambda _: gold)
+    settings = SimpleNamespace(
+        medallion_dir=tmp_path / "lake",
+        destination_schema="regime_engine",
+        destination=destination,
+    )
+    assert migration.run_summary_migration(
+        settings, apply=False, admin_container="expected", logger=logging.getLogger()
+    ) == migration.MigrationSummary(2, 2, 0, 1, 1, True)
+
+
+@pytest.mark.parametrize("constraint", ["missing", "weak", "unvalidated", "exact"])
+def test_apply_checks_constraints_on_existing_summary_rows(
+    postgres_targets, tmp_path: Path, constraint: str
+) -> None:
+    gold, legacy, summaries = _gold_pair()
+    lake = tmp_path / "lake"
+    _seed_legacy_gold(lake, gold, legacy)
+    migration.migrate_gold_summaries(lake)
+    loaded = migration._load_gold(lake)
+    for k in (4, 5):
+        summary = loaded[k][f"estimate-k{k}"]
+        row = summaries[k][0]
+        record = make_records(summary.summary, summary.inference, row.as_of_date)[0]
+        summaries[k][0] = replace(row, payload=json.dumps(record[4]), record_sha256=record[3])
+    host = postgres_targets["expected"]
+    _seed_postgres(host, summaries)
+    with _local_admin(host) as admin:
+        if constraint == "weak":
+            admin.execute(
+                "ALTER TABLE regime_engine.k4 ADD CONSTRAINT k4_summary_only CHECK (true)"
+            )
+        elif constraint == "unvalidated":
+            admin.execute(
+                migration._constraint_sql("regime_engine.k4", 4).rstrip(";") + " NOT VALID"
+            )
+        elif constraint == "exact":
+            sql_path = (
+                Path(__file__).resolve().parents[1] / "migrations/005_summary_only_publication.sql"
+            )
+            admin.execute(sql_path.read_text())
+    password = tmp_path / "password"
+    password.write_text("unused by local cluster")
+    password.chmod(0o600)
+    settings = SimpleNamespace(
+        medallion_dir=lake,
+        destination_schema="regime_engine",
+        destination=DatabaseSettings(host, 5432, "destination", "regime_writer", password),
+    )
+
+    def apply():
+        return migration.run_summary_migration(
+            settings, apply=True, admin_container="expected", logger=logging.getLogger()
+        )
+
+    if constraint in {"weak", "unvalidated"}:
+        with pytest.raises(RuntimeError, match="preflight failed") as caught:
+            apply()
+        assert "Invalid summary-only constraint regime_engine.k4.k4_summary_only" in "\n".join(
+            caught.value.__notes__
+        )
+        return
+
+    assert apply() == migration.MigrationSummary(2, 2, 0, 1, 1, True)
+    for k in (4, 5):
+        with (
+            _local_admin(host) as admin,
+            pytest.raises(psycopg.errors.CheckViolation, match=f"k{k}_summary_only"),
+        ):
+            admin.execute(
+                f"INSERT INTO regime_engine.k{k} "
+                "SELECT estimate_id, 1, as_of_date, 'state', now(), record_sha256, "
+                '\'{"record_type":"state"}\'::jsonb, published_at FROM regime_engine.'
+                f"k{k}"
+            )
+
+
+def test_migration_cli_logs_and_runs_summary_migration(monkeypatch, capsys, tmp_path: Path) -> None:
+    settings = SimpleNamespace(log_dir=tmp_path)
+    logger = logging.getLogger("migration-cli-test")
+    monkeypatch.setattr(migration_cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(migration_cli, "configure_logging", lambda *_: logger)
+    monkeypatch.setattr(
+        migration_cli,
+        "run_summary_migration",
+        lambda *_args, **kwargs: migration.MigrationSummary(2, 2, 0, 1, 1, True),
+    )
+    monkeypatch.setattr(sys, "argv", ["regime-summary-migrate", "--apply"])
+
+    assert migration_cli.main() == 0
+    assert '"already_summary_only": true' in capsys.readouterr().out
