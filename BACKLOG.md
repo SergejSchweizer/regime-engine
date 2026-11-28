@@ -1,6 +1,6 @@
 # Regime Engine — Compute-Only Backlog
 
-Status: implementation and automated acceptance checks are complete; the full Tuesday backfill and post-backfill population audit are pending.
+Status: implementation, automated acceptance checks, full Tuesday backfill, and population audit are complete; sequential K4/K5 cron entries are active.
 Scope: point-in-time estimates for every Tuesday starting 2010-01-05, K=4 and K=5 with fixed local feature lists, expanding windows ending at each `available_at` cutoff, Gold medallion persistence, and PostgreSQL publication. There is no model evaluation, holdout/OOS split, feature selection, model ranking, or image generation.
 
 ## 1. Target behavior
@@ -87,17 +87,17 @@ Deliver typed Gold Parquet/JSON/binary payloads, manifests/hashes, atomic commit
 
 Deliver an admin-run migration for database `regime_engine`, schema `regime_engine`, tables `k4` and `k5`; transactionally publish validated Gold rows with idempotency and conflict rejection using `regime_writer`.
 
-### RE-007 — Tuesday backfill, logs, and operations — implemented; full backfill pending
+### RE-007 — Tuesday backfill, logs, and operations — implemented; full backfill populated
 
 Deliver end-to-end orchestration in the single script, schedule configuration using the repository `.venv`, catch-up/retry behavior, and operator instructions. Debug logs go to `.logs`: retain 3 weeks, archive for 3 months, then delete. No model evaluation or image artifacts are generated.
 
-### RE-008 — State persistence diagnostics and cross-estimate matching — implemented; full population pending
+### RE-008 — State persistence diagnostics and cross-estimate matching — implemented; summaries populated
 
 Add the versioned `state_persistence` object to each Gold model summary and the same PostgreSQL summary payload. Include expected dwell from each transition diagonal, argmax run survival with left/right censoring, bootstrap uncertainty conditional on the decoded sequence, calendar-time occupancy that excludes long gaps, completed-run lengths and elapsed seconds, and the current run as a lower bound. Expose `--compare-estimates CURRENT_ID REFERENCE_ID` as a read-only command over checksum-verified Gold summaries. Require matching K and ordered feature tuples; use Gaussian Bhattacharyya distances with a global assignment and explicit ambiguous/unmatched outputs. Keep one summary payload per active date and create no state record rows.
 
-### RE-009 — Date-keyed summary tables and Tuesday 17:00 schedule — implementation in progress; rollout pending
+### RE-009 — Date-keyed summary tables and sequential Tuesday schedule — implemented; backfill and schedule active
 
-Validate and privately archive every pre-migration PostgreSQL row against checksum-verified Gold, then retain only the latest complete verified K4/K5 pair per date. Active PostgreSQL tables have exactly `as_of_date TIMESTAMPTZ PRIMARY KEY`, `payload JSONB`, and `published_at TIMESTAMPTZ`; no estimate identity/hash/type keys are stored in active columns or payloads. Backfill all Tuesdays from 2010-01-05 through the latest fully closed Tuesday, then install two local `.venv` cron entries for Tuesday 17:00 Europe/Amsterdam, K4 and K5, each using `--cpus auto --compute_missing_only`.
+Validate and privately archive every pre-migration PostgreSQL row against checksum-verified Gold, then retain only the latest complete verified K4/K5 pair per date. Active PostgreSQL tables have exactly `as_of_date TIMESTAMPTZ PRIMARY KEY`, `payload JSONB`, and `published_at TIMESTAMPTZ`; no estimate identity/hash/type keys are stored in active columns or payloads. Backfill all Tuesdays from 2010-01-05 through the latest fully closed Tuesday, then install two local `.venv` cron entries for Europe/Amsterdam: K4 at Tuesday 17:00 and K5 at Tuesday 17:01, each using `--cpus auto --compute_missing_only` and the shared blocking compute lock.
 
 ## 7. Acceptance
 
@@ -110,10 +110,10 @@ Validate and privately archive every pre-migration PostgreSQL row against checks
 - The command creates no plot/image files, no candidate/model ranking, and no OOS evaluation metrics.
 - Repeating the same cutoff is idempotent. Gold survives PostgreSQL outage and publication retry does not refit.
 - Gold payload and PostgreSQL references pass hash/content checks; both table writes for a cutoff are atomic.
-- Two `.venv` cron command specifications use Tuesday at 17:00 Europe/Amsterdam, one for K4 and one for K5, with `--cpus auto --compute_missing_only`; install them only after the active backfill and migration are complete.
+- Two `.venv` cron commands run Tuesday in Europe/Amsterdam: K4 starts at 17:00, K5 at 17:01, and the shared blocking lock serializes their computation. Both use `--cpus auto --compute_missing_only`; enable the schedule only after the active backfill and migration are complete.
 - Both cron entries use the maximum CPU count available to the process, including its cgroup quota.
 - A clean deployment uses the local `.venv`, local feature snapshot, and protected database secret; the job needs no external evaluation/tracking service.
 
 ## 8. Deployment evidence
 
-Before enabling the schedule, verify the `macro_reader` secret file and source freshness, run one cutoff in dry-run mode, inspect both Gold records, apply the migration to the single `regime_engine` database, publish using the `regime_writer` secret file, verify rows in `regime_engine.k4` and `regime_engine.k5`, then enable the configured weekday schedule. Record observed runtime, peak memory, row counts, and the accepted cutoff. Do not claim evaluation or OOS performance from this compute-only pipeline.
+Deployment and population audit completed on 2026-11-28. `regime_engine.k4` and `regime_engine.k5` each contain 882 summary rows, from 2010-01-05 through 2026-11-24, with UTC-midnight `as_of_date` primary keys and no legacy estimate identity/hash/type keys. The Tuesday schedule is active in `Europe/Amsterdam`: K4 at 17:00 and K5 at 17:01, using the repository `.venv`, `--cpus auto`, and `--compute_missing_only`; the shared blocking lock serializes compute work. Do not claim evaluation or OOS performance from this compute-only pipeline.
