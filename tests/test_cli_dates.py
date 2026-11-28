@@ -27,22 +27,29 @@ def test_start_date_rejects_non_tuesday(monkeypatch) -> None:
         compute_regimes.parse_args()
 
 
-@pytest.mark.parametrize("flag", ["--compute_last_only", "--compute-last-only"])
+@pytest.mark.parametrize("flag", ["--compute_missing_only", "--compute-missing-only"])
 def test_last_only_flag_aliases(monkeypatch, flag) -> None:
     monkeypatch.setattr("sys.argv", ["compute_regimes", flag])
-    assert compute_regimes.parse_args().compute_last_only
+    assert compute_regimes.parse_args().compute_missing_only
+
+
+@pytest.mark.parametrize("flag", ["--compute_last_only", "--compute-last-only"])
+def test_removed_last_only_flags_are_rejected(monkeypatch, flag) -> None:
+    monkeypatch.setattr("sys.argv", ["compute_regimes", flag])
+    with pytest.raises(SystemExit):
+        compute_regimes.parse_args()
 
 
 def test_last_only_rejects_explicit_range(monkeypatch) -> None:
     monkeypatch.setattr(
-        "sys.argv", ["compute_regimes", "--compute-last-only", "--end-date", "2026-11-24"]
+        "sys.argv", ["compute_regimes", "--compute-missing-only", "--end-date", "2026-11-24"]
     )
     with pytest.raises(SystemExit):
         compute_regimes.main()
 
 
 def test_last_only_dispatches_single_latest_closed_tuesday(monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr("sys.argv", ["compute_regimes", "--compute-last-only", "--cpus", "auto"])
+    monkeypatch.setattr("sys.argv", ["compute_regimes", "--compute-missing-only", "--cpus", "auto"])
     monkeypatch.setattr(compute_regimes, "get_settings", lambda: SimpleNamespace(log_dir=tmp_path))
     monkeypatch.setattr(
         compute_regimes, "configure_logging", lambda *_: __import__("logging").getLogger()
