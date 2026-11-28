@@ -69,10 +69,13 @@ def parse_args() -> argparse.Namespace:
         help="Allow an intentional historical/backfill run on stale source data.",
     )
     parser.add_argument(
-        "--compute_last_only",
-        "--compute-last-only",
+        "--compute_missing_only",
+        "--compute-missing-only",
         action="store_true",
-        help="Compute only the latest fully closed cutoff; skip a verified published pair.",
+        help=(
+            "Compute only the latest fully closed Tuesday; skip only an already-published "
+            "K4/K5 date pair verified against Gold."
+        ),
     )
     parser.add_argument(
         "--retry-run-id",
@@ -96,12 +99,14 @@ def main() -> int:
         raise SystemExit("--cpus must be a positive integer")
     if args.dry_run and args.retry_run_id:
         raise SystemExit("--dry-run and --retry-run-id cannot be used together")
-    if args.compute_last_only and (args.as_of_date or args.end_date):
-        raise SystemExit("--compute-last-only cannot be combined with --as-of-date or --end-date")
-    if args.compute_last_only and args.compute_day_of_week != "tue":
+    if args.compute_missing_only and (args.as_of_date or args.end_date):
+        raise SystemExit(
+            "--compute-missing-only cannot be combined with --as-of-date or --end-date"
+        )
+    if args.compute_missing_only and args.compute_day_of_week != "tue":
         raise SystemExit("The point-in-time backfill is currently defined for Tuesdays")
-    if args.compute_last_only and args.retry_run_id:
-        raise SystemExit("--compute-last-only cannot be combined with --retry-run-id")
+    if args.compute_missing_only and args.retry_run_id:
+        raise SystemExit("--compute-missing-only cannot be combined with --retry-run-id")
     if args.compare_estimates and (
         args.retry_run_id
         or args.as_of_date
@@ -109,7 +114,7 @@ def main() -> int:
         or args.k
         or args.dry_run
         or args.allow_stale_source
-        or args.compute_last_only
+        or args.compute_missing_only
         or args.start_date != date(2010, 1, 5)
     ):
         raise SystemExit("--compare-estimates cannot be combined with run or retry options")
@@ -134,7 +139,7 @@ def main() -> int:
         args.k or "4,5",
         args.cpus,
         args.dry_run,
-        args.compute_last_only,
+        args.compute_missing_only,
     )
     try:
         if args.retry_run_id:
@@ -151,7 +156,7 @@ def main() -> int:
             )
         else:
             end_date = args.end_date or as_of_date
-            start_date = as_of_date if args.compute_last_only else args.start_date
+            start_date = as_of_date if args.compute_missing_only else args.start_date
             if args.compute_day_of_week != "tue":
                 raise ValueError("The point-in-time backfill is currently defined for Tuesdays")
             result = run_tuesday_backfill(
@@ -162,7 +167,7 @@ def main() -> int:
                 selected_k=args.k,
                 dry_run=args.dry_run,
                 allow_stale_source=args.allow_stale_source,
-                last_only=args.compute_last_only,
+                last_only=args.compute_missing_only,
                 logger=logger,
             )
         print(json.dumps(result, indent=2, ensure_ascii=False))
