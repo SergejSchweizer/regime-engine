@@ -366,6 +366,7 @@ def test_one_date_publishes_when_both_models_fit(tmp_path, monkeypatch) -> None:
 def test_fresh_fit_is_not_published_if_committed_gold_fails_verification(
     tmp_path, monkeypatch
 ) -> None:
+
     settings = SimpleNamespace(
         medallion_dir=tmp_path,
         max_source_age_days=7,
@@ -490,22 +491,6 @@ def test_published_estimate_with_missing_gold_fails_closed(tmp_path, monkeypatch
             {"seeds": [1, 2, 3, 4]},
             logging.getLogger("test"),
             {"estimate-k4", "estimate-k5"},
-        )
-
-
-def test_postgres_lookup_failure_aborts_before_gold_mutation(monkeypatch) -> None:
-    import regime_engine.publisher as publisher
-
-    settings = SimpleNamespace(destination=object(), destination_schema="regime_engine")
-    monkeypatch.setattr(
-        publisher,
-        "find_published_estimate_ids",
-        lambda *args: (_ for _ in ()).throw(RuntimeError("database offline")),
-    )
-
-    with pytest.raises(RuntimeError, match="Could not verify existing PostgreSQL estimates"):
-        pipeline._find_published_estimates(
-            settings, {"estimate-k4", "estimate-k5"}, logging.getLogger("test")
         )
 
 
@@ -647,7 +632,10 @@ def test_one_date_resumes_matching_gold_pair_without_refitting(tmp_path, monkeyp
         pipeline, "_estimate_ids_for_date", lambda *args: {4: "estimate-k4", 5: "estimate-k5"}
     )
 
-    def cached(_root, estimate_id, _identity):
+    cached_identities = []
+
+    def cached(_root, estimate_id, identity):
+        cached_identities.append(identity)
         return {"estimate_id": estimate_id, "latest_confidence": 0.9}, pd.DataFrame(
             {"selected_state": [0, 1]}
         )
@@ -676,9 +664,14 @@ def test_one_date_resumes_matching_gold_pair_without_refitting(tmp_path, monkeyp
         {"python": "3.15"},
         {"seeds": [1, 2, 3, 4]},
         logging.getLogger("test"),
+        force_refit=False,
+        computation_generation="interrupted-generation",
     )
     assert result["published"] is True
     assert result["cache_hits"] == 2
+    assert {identity["computation_generation"] for identity in cached_identities} == {
+        "interrupted-generation"
+    }
 
 
 def test_one_date_rejects_too_short_training_history(tmp_path, monkeypatch) -> None:
@@ -837,9 +830,6 @@ def test_run_compute_fetches_source_and_persists_one_bronze_snapshot(tmp_path, m
     monkeypatch.setattr(pipeline, "_code_sha256", lambda: "code")
     monkeypatch.setattr(pipeline, "_runtime_versions", lambda: {"python": "3.15"})
     monkeypatch.setattr(pipeline, "model_configuration", lambda: {"seeds": [1]})
-    import regime_engine.publisher as publisher
-
-    monkeypatch.setattr(publisher, "find_published_estimate_ids", lambda *args: set())
     monkeypatch.setattr(
         pipeline,
         "_run_one_date",
@@ -854,7 +844,7 @@ def test_run_compute_fetches_source_and_persists_one_bronze_snapshot(tmp_path, m
 def test_backfill_planning_failures_are_returned_and_next_run_can_advance(
     tmp_path, monkeypatch
 ) -> None:
-    import regime_engine.publisher as publisher
+    from regime_engine.medallion import write_bronze_snapshot
 
     settings = SimpleNamespace(
         medallion_dir=tmp_path,
@@ -865,12 +855,17 @@ def test_backfill_planning_failures_are_returned_and_next_run_can_advance(
         destination=object(),
         destination_schema="regime_engine",
     )
+    initial_source = source_snapshot(count=10)
+    initial_source_sha = pipeline._source_sha256(initial_source)
+    write_bronze_snapshot(
+        tmp_path, "bronze-id", date(2026, 11, 24), initial_source, initial_source_sha
+    )
     original_load_snapshot = pipeline._load_or_create_backfill_snapshot
     monkeypatch.setattr(pipeline, "load_feature_policy", lambda _path: feature_policy())
     monkeypatch.setattr(
         pipeline,
         "_load_or_create_backfill_snapshot",
-        lambda *args: (date(2026, 11, 24), source_snapshot(count=10), "bronze-id", "bronze-sha"),
+        lambda *args: (date(2026, 11, 24), initial_source, "bronze-id", initial_source_sha),
     )
     monkeypatch.setattr(pipeline, "_code_sha256", lambda: "code")
     monkeypatch.setattr(pipeline, "_runtime_versions", lambda: {"python": "3.15"})
@@ -880,14 +875,13 @@ def test_backfill_planning_failures_are_returned_and_next_run_can_advance(
         "snapshot_as_of",
         lambda *args: (_ for _ in ()).throw(ValueError("source conflict")),
     )
-    monkeypatch.setattr(publisher, "find_published_estimate_ids", lambda *args: set())
     pointer = pipeline._active_snapshot_path(settings)
     pipeline._write_active_snapshot(
         pointer,
         {
             "snapshot_run_id": "bronze-id",
             "as_of_date": "2026-11-24",
-            "source_sha256": "bronze-sha",
+            "source_sha256": initial_source_sha,
         },
     )
     result = pipeline._run_tuesday_backfill_locked(
@@ -899,7 +893,8 @@ def test_backfill_planning_failures_are_returned_and_next_run_can_advance(
     )
     assert result["failed_cutoffs"] == 1
     assert not result["failures"][0]["failures"] == {}
-    assert not pointer.exists()
+    assert pointer.is_file()
+    assert json.loads(pointer.read_text(encoding="utf-8"))["generation_status"] == "failed"
 
     next_end = date(2026, 12, 1)
     monkeypatch.setattr(pipeline, "_load_or_create_backfill_snapshot", original_load_snapshot)
@@ -920,6 +915,54 @@ def test_backfill_planning_failures_are_returned_and_next_run_can_advance(
     assert resumed_end == next_end
     assert resumed_id is not None
     assert requested_cutoffs == [next_end]
+
+
+def test_last_only_skips_verified_date_pair_before_loading_source_or_policy(
+    tmp_path, monkeypatch
+) -> None:
+    import regime_engine.publisher as publisher
+
+    settings = SimpleNamespace(
+        medallion_dir=tmp_path,
+        destination=object(),
+        destination_schema="regime_engine",
+    )
+    monkeypatch.setattr(publisher, "has_verified_published_pair", lambda *args: True)
+    monkeypatch.setattr(
+        pipeline, "load_feature_policy", lambda *_: pytest.fail("skip happens before source work")
+    )
+    result = pipeline._run_tuesday_backfill_locked(
+        settings,
+        date(2026, 11, 24),
+        date(2026, 11, 24),
+        1,
+        logger=logging.getLogger("test"),
+        last_only=True,
+    )
+    assert result["skipped"] is True
+    assert result["already_published_cutoffs"] == 1
+    assert result["computation_generation"] is None
+
+
+def test_full_recompute_generation_changes_gold_estimate_ids_but_default_identity_is_stable() -> (
+    None
+):
+    policy = feature_policy()
+    common = (
+        date(2026, 11, 24),
+        {4: "source", 5: "source"},
+        (4, 5),
+        policy,
+        "code",
+        "config",
+        {"python": "3.15"},
+    )
+    legacy = pipeline._estimate_ids_for_date(*common)
+    full_a = pipeline._estimate_ids_for_date(*common, computation_generation="generation-a")
+    full_b = pipeline._estimate_ids_for_date(*common, computation_generation="generation-b")
+    assert legacy == pipeline._estimate_ids_for_date(*common)
+    assert full_a != full_b
+    assert full_a[4] != legacy[4] and full_a[5] != legacy[5]
 
 
 def test_one_date_dry_run_skips_all_persistence(tmp_path, monkeypatch) -> None:
@@ -974,8 +1017,6 @@ def test_source_freshness_rejects_stale_source_unless_allowed() -> None:
 
 
 def test_backfill_publishes_cutoff_and_clears_active_snapshot(tmp_path, monkeypatch) -> None:
-    import regime_engine.publisher as publisher
-
     settings = SimpleNamespace(
         medallion_dir=tmp_path,
         policy_path=tmp_path / "policy.json",
@@ -995,19 +1036,20 @@ def test_backfill_publishes_cutoff_and_clears_active_snapshot(tmp_path, monkeypa
     monkeypatch.setattr(pipeline, "_code_sha256", lambda: "code")
     monkeypatch.setattr(pipeline, "_runtime_versions", lambda: {"python": "3.15"})
     monkeypatch.setattr(pipeline, "model_configuration", lambda: {"seeds": [1]})
-    monkeypatch.setattr(publisher, "find_published_estimate_ids", lambda *args: set())
-    monkeypatch.setattr(
-        pipeline,
-        "_run_one_date",
-        lambda *args: {
+    observed = {}
+
+    def run_one(*args, **kwargs):
+        observed.update(kwargs)
+        return {
             "as_of_date": "2026-11-24",
             "published": True,
             "models": {"4": {"estimate_id": "e4"}, "5": {"estimate_id": "e5"}},
             "failures": {},
             "pending_ks": [],
             "cache_hits": 2,
-        },
-    )
+        }
+
+    monkeypatch.setattr(pipeline, "_run_one_date", run_one)
     pointer = pipeline._active_snapshot_path(settings)
     pipeline._write_active_snapshot(
         pointer,
@@ -1029,12 +1071,11 @@ def test_backfill_publishes_cutoff_and_clears_active_snapshot(tmp_path, monkeypa
     assert result["weekly_cutoffs"] == 1
     assert result["newly_published_cutoffs"] == 1
     assert result["failed_cutoffs"] == 0
+    assert observed["force_refit"] is False
     assert not pointer.exists()
 
 
 def test_backfill_retains_active_snapshot_when_partner_is_pending(tmp_path, monkeypatch) -> None:
-    import regime_engine.publisher as publisher
-
     settings = SimpleNamespace(
         medallion_dir=tmp_path,
         policy_path=tmp_path / "policy.json",
@@ -1054,18 +1095,23 @@ def test_backfill_retains_active_snapshot_when_partner_is_pending(tmp_path, monk
     monkeypatch.setattr(pipeline, "_code_sha256", lambda: "code")
     monkeypatch.setattr(pipeline, "_runtime_versions", lambda: {"python": "3.15"})
     monkeypatch.setattr(pipeline, "model_configuration", lambda: {"seeds": [1]})
-    monkeypatch.setattr(publisher, "find_published_estimate_ids", lambda *args: set())
-    monkeypatch.setattr(
-        pipeline,
-        "_run_one_date",
-        lambda *args: {
+    observed = {}
+
+    def resume_one_date(*args, **kwargs):
+        observed.update(kwargs)
+        return {
             "as_of_date": "2026-11-24",
             "published": False,
             "models": {"4": {"estimate_id": "e4"}},
             "failures": {},
             "pending_ks": [5],
-            "cache_hits": 0,
-        },
+            "cache_hits": 1,
+        }
+
+    monkeypatch.setattr(
+        pipeline,
+        "_run_one_date",
+        resume_one_date,
     )
     pointer = pipeline._active_snapshot_path(settings)
     pipeline._write_active_snapshot(
@@ -1074,6 +1120,12 @@ def test_backfill_retains_active_snapshot_when_partner_is_pending(tmp_path, monk
             "snapshot_run_id": "bronze-id",
             "as_of_date": "2026-11-24",
             "source_sha256": "bronze-sha",
+            "completed_ks": [],
+            "computation_generation": "interrupted-generation",
+            "generation_owner": "4",
+            "generation_start_date": "2026-11-24",
+            "generation_end_date": "2026-11-24",
+            "generation_status": "started",
         },
     )
     result = pipeline._run_tuesday_backfill_locked(
@@ -1086,6 +1138,14 @@ def test_backfill_retains_active_snapshot_when_partner_is_pending(tmp_path, monk
     )
     assert result["pending_partner_cutoffs"] == 1
     assert pointer.is_file()
+    metadata = json.loads(pointer.read_text(encoding="utf-8"))
+    assert result["computation_generation"] == "interrupted-generation"
+    assert metadata["computation_generation"] == result["computation_generation"]
+    assert metadata["generation_status"] == "completed"
+    assert metadata["generation_owner"] == "4"
+    assert metadata["completed_ks"] == [4]
+    assert observed["computation_generation"] == "interrupted-generation"
+    assert observed["force_refit"] is False
 
 
 def _retry_fixture(root, *, legacy: bool):

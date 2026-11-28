@@ -11,12 +11,15 @@ from .summary_migration import run_summary_migration
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Verify and migrate Gold/PostgreSQL publications to summary-only records."
+        description=(
+            "Verify Gold/PostgreSQL publications, archive source rows, and migrate to "
+            "date-keyed active summaries."
+        )
     )
     parser.add_argument(
         "--apply",
         action="store_true",
-        help="Convert Gold, archive PostgreSQL source rows, and apply the summary-only cutover.",
+        help="Archive, select verified date pairs, convert Gold, and atomically apply the cutover.",
     )
     parser.add_argument(
         "--admin-container",

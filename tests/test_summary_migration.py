@@ -83,7 +83,6 @@ def _gold_pair(suffix: str = ""):
         summary["inference"] = inference
         summary["inference_sha256"] = inference["sha256"]
         output[k][estimate_id] = migration.GoldEstimate(summary, states)
-        expected = make_records(summary, states, date.fromisoformat(summary["as_of_date"]))[0]
         now = datetime(2026, 11, 27, tzinfo=UTC)
         header = {
             key: value
@@ -116,6 +115,7 @@ def _gold_pair(suffix: str = ""):
                     now,
                 )
             )
+        full_summary_payload = {**summary, "record_type": "summary"}
         state_rows[k] = [
             migration.PublishedRow(
                 estimate_id,
@@ -123,8 +123,8 @@ def _gold_pair(suffix: str = ""):
                 date(2026, 11, 24),
                 "summary",
                 None,
-                expected[3],
-                json.dumps(expected[4]),
+                content_sha256(full_summary_payload),
+                json.dumps(full_summary_payload),
                 now,
             )
         ]
@@ -146,11 +146,20 @@ def test_verify_existing_summary_rows_and_reject_corrupt_or_mixed_history() -> N
     gold, legacy, summary_rows = _gold_pair()
     staged, row_count, is_summary_only = migration._verify_published_rows(gold, summary_rows)
     assert row_count == 2 and is_summary_only
-    assert staged[5]["estimate-k5"][0]["record_type"] == "summary"
+    assert (
+        staged[5]["estimate-k5"][0]["inference"]["schema_version"] == "regime-inference-summary.v1"
+    )
 
     mixed = {4: summary_rows[4], 5: legacy[5]}
     with pytest.raises(RuntimeError, match="partially migrated mixture"):
         migration._verify_published_rows(gold, mixed)
+
+
+def test_verify_rejects_both_members_when_all_state_rows_are_missing() -> None:
+    gold, legacy, _ = _gold_pair()
+    missing_history = {k: [legacy[k][0]] for k in (4, 5)}
+    with pytest.raises(RuntimeError, match="summary-only row differs from Gold"):
+        migration._verify_published_rows(gold, missing_history)
 
 
 def test_verify_published_rows_rejects_database_estimate_missing_from_gold() -> None:
@@ -175,6 +184,57 @@ def test_verify_rejects_individually_valid_rows_from_different_pairs(summary_onl
         migration._verify_published_rows(combined_gold, {4: rows[4], 5: other_rows[5]})
 
 
+def test_migration_selects_latest_complete_pair_per_date_after_validating_all_rows() -> None:
+    gold_a, _, summaries_a = _gold_pair("-old")
+    gold_b, _, summaries_b = _gold_pair("-new")
+    gold = {k: gold_a[k] | gold_b[k] for k in (4, 5)}
+    staged = {}
+    for k in (4, 5):
+        staged[k] = {}
+        for estimate_id, _row in (
+            (f"estimate-k{k}-old", summaries_a[k][0]),
+            (f"estimate-k{k}-new", summaries_b[k][0]),
+        ):
+            estimate = gold[k][estimate_id]
+            payload = make_records(estimate.summary, estimate.inference, date(2026, 11, 24))[0][1]
+            published_at = datetime(2026, 11, 26 if "old" in estimate_id else 27, tzinfo=UTC)
+            staged[k][estimate_id] = (payload, content_sha256(payload), published_at)
+
+    selected = migration._select_latest_pairs_per_date(gold, staged)
+
+    assert set(selected[4]) == {"estimate-k4-new"}
+    assert set(selected[5]) == {"estimate-k5-new"}
+
+
+def test_migration_fails_closed_when_latest_pair_timestamps_tie() -> None:
+    gold_a, _, summaries_a = _gold_pair("-old")
+    gold_b, _, summaries_b = _gold_pair("-new")
+    gold = {k: gold_a[k] | gold_b[k] for k in (4, 5)}
+    staged = {4: {}, 5: {}}
+    tied = datetime(2026, 11, 27, tzinfo=UTC)
+    for k in (4, 5):
+        for suffix in ("old", "new"):
+            estimate_id = f"estimate-k{k}-{suffix}"
+            estimate = gold[k][estimate_id]
+            payload = make_records(estimate.summary, estimate.inference, date(2026, 11, 24))[0][1]
+            staged[k][estimate_id] = (payload, content_sha256(payload), tied)
+
+    with pytest.raises(RuntimeError, match="Tied latest verified"):
+        migration._select_latest_pairs_per_date(gold, staged)
+
+
+def test_date_keyed_migration_contract_has_only_three_columns_and_utc_primary_key() -> None:
+    migration_sql = (
+        Path(__file__).resolve().parents[1] / "migrations/007_date_keyed_summary_tables.sql"
+    ).read_text()
+    assert "ARRAY['as_of_date','payload','published_at']" in migration_sql
+    assert "PRIMARY KEY (as_of_date)" in migration_sql
+    assert "AT TIME ZONE ''UTC''" in migration_sql
+    assert "DROP COLUMN estimate_id" in migration_sql
+    assert "DROP COLUMN record_sha256" in migration_sql
+    assert "DROP COLUMN record_type" in migration_sql
+
+
 def test_admin_script_stages_summaries_without_creating_database_archive_tables() -> None:
     gold, _, _ = _gold_pair()
     staged = {}
@@ -182,17 +242,22 @@ def test_admin_script_stages_summaries_without_creating_database_archive_tables(
         item = gold[k][f"estimate-k{k}"]
         expected = make_records(item.summary, item.inference, date(2026, 11, 24))[0]
         staged[k] = {
-            f"estimate-k{k}": (expected[4], expected[3], datetime(2026, 11, 27, tzinfo=UTC))
+            f"estimate-k{k}": (
+                expected[1],
+                content_sha256(expected[1]),
+                datetime(2026, 11, 27, tzinfo=UTC),
+            )
         }
 
     script = migration.build_admin_migration_script("regime_engine", staged, gold)
 
     assert "COMMIT;" in script
-    assert "COPY summary_stage(" in script and "\\.\nDELETE FROM" in script
+    assert "COPY summary_stage(" in script
+    assert "\\.\nALTER TABLE regime_engine.k4 DROP CONSTRAINT" in script
     assert "CREATE TABLE regime_engine_archive" not in script
     assert "k4_before_summary_only_v1" not in script
     assert "k5_before_summary_only_v1" not in script
-    assert "k4_summary_only" in script and "k5_summary_only" in script
+    assert "k4_summary_integrity" in script and "k5_summary_integrity" in script
     assert script.index("COPY summary_stage(") < script.index("DELETE FROM regime_engine.k4")
     assert staged[4]["estimate-k4"][0]["inference"]["observations"][0]["timestamp_m1"]
     with pytest.raises(ValueError, match="Unsafe PostgreSQL identifier"):
@@ -221,6 +286,33 @@ def test_load_gold_reads_only_verified_estimate_manifests(tmp_path: Path, monkey
     loaded = migration._load_gold(tmp_path)[4]["estimate-k4"]
     assert loaded.summary == item.summary
     pd.testing.assert_frame_equal(loaded.inference, item.inference)
+
+
+def test_migration_connection_disables_statement_timeout_for_its_session_only(
+    tmp_path: Path, monkeypatch
+) -> None:
+    captured = {}
+    monkeypatch.setattr(migration, "read_password", lambda _path: "secret")
+    monkeypatch.setattr(
+        migration.psycopg,
+        "connect",
+        lambda **kwargs: captured.update(kwargs) or object(),
+    )
+    settings = DatabaseSettings("db", 5432, "regimes", "writer", tmp_path / "secret")
+
+    migration._connect_database(settings)
+
+    assert captured["options"] == "-c statement_timeout=0"
+    assert captured["application_name"] == "regime-engine-summary-migration-preflight"
+
+
+def test_admin_cutover_timeout_override_is_transaction_local() -> None:
+    session = migration.PreflightSession("destination", 123, 456)
+    snapshot = migration.DatabaseSnapshot({4: [], 5: []}, {4: "a" * 64, 5: "b" * 64})
+    sql_text = migration._admin_preflight_sql("regime_engine", session, snapshot, cutover=True)
+    assert "SET LOCAL statement_timeout = 0" in sql_text
+    assert "ALTER ROLE" not in sql_text
+    assert "ALTER SYSTEM" not in sql_text
 
 
 @pytest.mark.parametrize(
@@ -567,7 +659,12 @@ def _seed_legacy_gold(root, gold, rows):
         for estimate_id, item in estimates.items():
             estimate_dir = root / "gold" / f"dataset_id={estimate_id}"
             estimate_dir.mkdir(parents=True)
-            summary_row = rows[k][0]
+            summary_index = next(
+                index
+                for index, row in enumerate(rows[k])
+                if row.estimate_id == estimate_id and row.record_type == "summary"
+            )
+            summary_row = rows[k][summary_index]
             payload = json.loads(summary_row.payload)
             manifest_path = root / payload["gold_estimate_manifest_path"]
             manifest_path.parent.mkdir(parents=True)
@@ -613,7 +710,7 @@ def _seed_legacy_gold(root, gold, rows):
                 )
             pd.DataFrame(records).to_parquet(manifest_path, index=False)
             payload["gold_estimate_manifest_sha256"] = sha256_file(manifest_path)
-            rows[k][0] = replace(
+            rows[k][summary_index] = replace(
                 summary_row, record_sha256=content_sha256(payload), payload=json.dumps(payload)
             )
             manifests.append(manifest_path)
@@ -692,6 +789,84 @@ def _seed_postgres(host, rows):
                 )
 
 
+def test_populated_006_compact_table_cutover_selects_newest_pair_and_is_idempotent(
+    postgres_targets, tmp_path: Path
+) -> None:
+    gold_old, _, _ = _gold_pair("-old")
+    gold_new, _, _ = _gold_pair("-new")
+    gold = {k: gold_old[k] | gold_new[k] for k in (4, 5)}
+    rows = {4: [], 5: []}
+    for suffix, vintage, published_at in (
+        ("old", gold_old, datetime(2026, 11, 27, tzinfo=UTC)),
+        ("new", gold_new, datetime(2026, 11, 28, tzinfo=UTC)),
+    ):
+        for k in (4, 5):
+            estimate_id = f"estimate-k{k}-{suffix}"
+            summary = vintage[k][estimate_id].summary
+            payload = {**summary, "record_type": "summary"}
+            rows[k].append(
+                migration.PublishedRow(
+                    estimate_id,
+                    0,
+                    date(2026, 11, 24),
+                    "summary",
+                    None,
+                    content_sha256(payload),
+                    json.dumps(payload),
+                    published_at,
+                )
+            )
+    lake = tmp_path / "lake"
+    _seed_legacy_gold(lake, gold, rows)
+    host = postgres_targets["expected"]
+    _seed_postgres(host, rows)
+    migration_root = Path(__file__).resolve().parents[1] / "migrations"
+    with _local_admin(host) as admin:
+        admin.execute((migration_root / "005_summary_only_publication.sql").read_text())
+        admin.execute((migration_root / "006_compact_summary_table.sql").read_text())
+        columns = admin.execute(
+            "SELECT attname::text FROM pg_attribute WHERE attrelid='regime_engine.k4'::regclass "
+            "AND attnum>0 AND NOT attisdropped ORDER BY attnum"
+        ).fetchall()
+        assert [row[0] for row in columns] == [
+            "estimate_id",
+            "as_of_date",
+            "record_type",
+            "record_sha256",
+            "payload",
+            "published_at",
+        ]
+
+    password = tmp_path / "password"
+    password.write_text("unused by local cluster")
+    password.chmod(0o600)
+    settings = SimpleNamespace(
+        medallion_dir=lake,
+        destination_schema="regime_engine",
+        destination=DatabaseSettings(host, 5432, "destination", "regime_writer", password),
+    )
+    expected = migration.MigrationSummary(2, 2, 0, 1, 1, True)
+    assert (
+        migration.run_summary_migration(
+            settings, apply=True, admin_container="expected", logger=logging.getLogger()
+        )
+        == expected
+    )
+    with _local_admin(host) as admin:
+        snapshot = migration._read_database_rows(admin, "regime_engine")
+        assert snapshot.date_keyed_schema
+        for k in (4, 5):
+            assert len(snapshot.rows[k]) == 1
+            assert snapshot.rows[k][0].estimate_id == f"estimate-k{k}-new"
+            assert snapshot.rows[k][0].as_of_date == date(2026, 11, 24)
+    assert (
+        migration.run_summary_migration(
+            settings, apply=True, admin_container="expected", logger=logging.getLogger()
+        )
+        == expected
+    )
+
+
 def test_compact_table_migration_is_idempotent_and_keeps_date_index(postgres_targets) -> None:
     host = postgres_targets["expected"]
     migration_sql = (
@@ -753,6 +928,45 @@ def test_compact_table_migration_is_idempotent_and_keeps_date_index(postgres_tar
             ).fetchall()
             assert f"k{k}_as_of_date_idx" in {index[0] for index in indexes}
             assert not any("observation_ts" in index[0] for index in indexes)
+
+
+def test_standalone_007_refuses_populated_compact_tables(postgres_targets) -> None:
+    host = postgres_targets["expected"]
+    migration_root = Path(__file__).resolve().parents[1] / "migrations"
+    with _local_admin(host) as admin:
+        admin.execute((migration_root / "001_regime_engine.sql").read_text())
+        admin.execute((migration_root / "005_summary_only_publication.sql").read_text())
+        admin.execute((migration_root / "006_compact_summary_table.sql").read_text())
+        for k in (4, 5):
+            admin.execute(
+                f"INSERT INTO regime_engine.k{k} "
+                "(estimate_id,as_of_date,record_type,record_sha256,payload,published_at) "
+                "VALUES (%s,%s,'summary',%s,%s::jsonb,now())",
+                (
+                    f"populated-k{k}",
+                    date(2026, 11, 24),
+                    "a" * 64,
+                    _compact_payload(),
+                ),
+            )
+        admin.commit()
+        with pytest.raises(psycopg.errors.RaiseException, match="checksum-verified CLI cutover"):
+            admin.execute((migration_root / "007_date_keyed_summary_tables.sql").read_text())
+        admin.rollback()
+    with _local_admin(host) as admin:
+        columns = admin.execute(
+            "SELECT attname::text FROM pg_attribute WHERE attrelid='regime_engine.k4'::regclass "
+            "AND attnum>0 AND NOT attisdropped ORDER BY attnum"
+        ).fetchall()
+        assert [row[0] for row in columns] == [
+            "estimate_id",
+            "as_of_date",
+            "record_type",
+            "record_sha256",
+            "payload",
+            "published_at",
+        ]
+        assert admin.execute("SELECT count(*) FROM regime_engine.k4").fetchone() == (1,)
 
 
 @pytest.mark.parametrize(
@@ -1033,7 +1247,7 @@ def _compact_payload() -> str:
 
 
 @pytest.mark.parametrize(
-    "scenario", ["mismatched", "changed", "rollback", "interrupted", "success"]
+    "scenario", ["mismatched", "changed", "rollback", "suppressed", "interrupted", "success"]
 )
 def test_apply_postgres_destination_guard_and_atomic_cutover(
     postgres_targets, monkeypatch, tmp_path: Path, scenario: str
@@ -1071,6 +1285,14 @@ def test_apply_postgres_destination_guard_and_atomic_cutover(
                 "ALTER TABLE regime_engine.k5 ADD CONSTRAINT reject_inference "
                 "CHECK (NOT (payload ? 'inference'))"
             )
+    elif scenario == "suppressed":
+        with _local_admin(target) as admin:
+            admin.execute("""
+                CREATE FUNCTION regime_engine.suppress_k5_insert() RETURNS trigger
+                LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+                CREATE TRIGGER suppress_k5 BEFORE INSERT ON regime_engine.k5
+                FOR EACH ROW EXECUTE FUNCTION regime_engine.suppress_k5_insert();
+            """)
     before_target = snapshot(target)
     if scenario == "changed":
         admin_transaction = migration._admin_transaction
@@ -1127,10 +1349,12 @@ def test_apply_postgres_destination_guard_and_atomic_cutover(
             assert "target does not match read-only preflight" in diagnostics
         elif scenario == "changed":
             assert "K4 publication rows changed" in diagnostics
+        elif scenario == "suppressed":
+            assert "K5 final row count differs from verified staging" in diagnostics
         else:
             assert "violates check constraint" in diagnostics
         assert receipt_path.read_bytes() == old_receipt
-        if scenario != "rollback":
+        if scenario not in {"rollback", "suppressed"}:
             assert [sha256_file(path) for path in manifests] == original_manifests
             assert not (tmp_path / ".regime-engine-archive").exists()
         after = snapshot(target)
@@ -1141,14 +1365,18 @@ def test_apply_postgres_destination_guard_and_atomic_cutover(
             assert admin.execute("SELECT to_regnamespace('regime_engine_archive')").fetchone() == (
                 None,
             )
-    if scenario == "rollback":
+    if scenario in {"rollback", "suppressed"}:
         with _local_admin(target) as admin:
-            admin.execute("ALTER TABLE regime_engine.k5 DROP CONSTRAINT reject_inference")
+            if scenario == "rollback":
+                admin.execute("ALTER TABLE regime_engine.k5 DROP CONSTRAINT reject_inference")
+            else:
+                admin.execute("DROP TRIGGER suppress_k5 ON regime_engine.k5")
+                admin.execute("DROP FUNCTION regime_engine.suppress_k5_insert()")
         # PostgreSQL retained the legacy rows. The retry must verify them against
         # the archive and publish the summaries for the already-converted Gold.
         assert [sha256_file(path) for path in manifests] != original_manifests
         assert apply() == migration.MigrationSummary(2, 2, 0, 1, 1, True)
-    if scenario in {"rollback", "interrupted", "success"}:
+    if scenario in {"rollback", "suppressed", "interrupted", "success"}:
         assert json.loads(receipt_path.read_bytes())["rows_per_table"] == {"4": 1, "5": 1}
         archived = list(migration._external_archive_root(lake).rglob("run_id=run-pair/*.json"))
         assert [path.read_bytes() for path in archived] == [old_receipt]
@@ -1206,7 +1434,7 @@ def test_legacy_cutover_rejects_cascade_foreign_key_without_deleting_data(
     assert [sha256_file(path) for path in manifests] == original_manifests
 
 
-def test_partial_pair_retry_preserves_publication_time_and_passes_preflight(
+def test_date_keyed_publisher_replaces_pair_and_keeps_exact_active_schema(
     postgres_targets, tmp_path: Path, monkeypatch
 ) -> None:
     gold, _, _ = _gold_pair()
@@ -1216,45 +1444,36 @@ def test_partial_pair_retry_preserves_publication_time_and_passes_preflight(
         admin.execute((migration_root / "001_regime_engine.sql").read_text())
         admin.execute((migration_root / "005_summary_only_publication.sql").read_text())
         admin.execute((migration_root / "006_compact_summary_table.sql").read_text())
-        k4 = gold[4]["estimate-k4"]
-        existing_record = make_records(
-            k4.summary, k4.inference, date.fromisoformat(k4.summary["as_of_date"])
-        )[0]
-        prior_time = datetime(2026, 11, 27, 19, 0, tzinfo=UTC)
-        admin.execute(
-            "INSERT INTO regime_engine.k4 "
-            "(estimate_id,as_of_date,record_type,record_sha256,payload,published_at) "
-            "VALUES (%s,%s,'summary',%s,%s::jsonb,%s)",
-            (
-                existing_record[0],
-                date.fromisoformat(k4.summary["as_of_date"]),
-                existing_record[3],
-                json.dumps(existing_record[4]),
-                prior_time,
-            ),
-        )
+        admin.execute((migration_root / "007_date_keyed_summary_tables.sql").read_text())
+        admin.execute((migration_root / "007_date_keyed_summary_tables.sql").read_text())
         admin.commit()
 
     password = tmp_path / "password"
     password.write_text("unused by local cluster")
     password.chmod(0o600)
     destination = DatabaseSettings(host, 5432, "destination", "regime_writer", password)
-    publish_models(
-        destination,
-        "regime_engine",
-        date(2026, 11, 24),
-        {
-            k: (estimate.summary, estimate.inference)
-            for k, models in gold.items()
-            for estimate in models.values()
-        },
-    )
+    models = {
+        k: (items[f"estimate-k{k}"].summary, items[f"estimate-k{k}"].inference)
+        for k, items in gold.items()
+    }
+    publish_models(destination, "regime_engine", date(2026, 11, 24), models)
+    publish_models(destination, "regime_engine", date(2026, 11, 24), models)
     with _local_admin(host) as admin:
-        published_at = {
-            k: admin.execute(f"SELECT published_at FROM regime_engine.k{k}").fetchone()[0]
-            for k in (4, 5)
-        }
-        assert published_at == {4: prior_time, 5: prior_time}
+        for k in (4, 5):
+            columns = admin.execute(
+                "SELECT attname::text FROM pg_attribute WHERE attrelid=%s::regclass "
+                "AND attnum>0 AND NOT attisdropped ORDER BY attnum",
+                (f"regime_engine.k{k}",),
+            ).fetchall()
+            assert columns == [("as_of_date",), ("payload",), ("published_at",)]
+            as_of, payload, published_at = admin.execute(
+                f"SELECT as_of_date,payload,published_at FROM regime_engine.k{k}"
+            ).fetchone()
+            assert as_of == datetime(2026, 11, 24, tzinfo=UTC)
+            assert published_at is not None
+            assert (
+                not {"estimate_id", "estimate_ids", "record_sha256", "record_type"} & payload.keys()
+            )
 
     monkeypatch.setattr(migration, "_load_gold", lambda _: gold)
     settings = SimpleNamespace(
@@ -1265,6 +1484,85 @@ def test_partial_pair_retry_preserves_publication_time_and_passes_preflight(
     assert migration.run_summary_migration(
         settings, apply=False, admin_container="expected", logger=logging.getLogger()
     ) == migration.MigrationSummary(2, 2, 0, 1, 1, True)
+
+
+def test_date_keyed_preflight_rejects_weak_same_named_integrity_constraint(
+    postgres_targets,
+) -> None:
+    host = postgres_targets["expected"]
+    migration_root = Path(__file__).resolve().parents[1] / "migrations"
+    with _local_admin(host) as admin:
+        for migration_name in (
+            "001_regime_engine.sql",
+            "005_summary_only_publication.sql",
+            "006_compact_summary_table.sql",
+            "007_date_keyed_summary_tables.sql",
+        ):
+            admin.execute((migration_root / migration_name).read_text())
+        admin.execute("ALTER TABLE regime_engine.k4 DROP CONSTRAINT k4_summary_integrity")
+        admin.execute(
+            "ALTER TABLE regime_engine.k4 ADD CONSTRAINT k4_summary_integrity "
+            "CHECK (payload IS NOT NULL)"
+        )
+    with (
+        _local_admin(host) as admin,
+        pytest.raises(RuntimeError, match="invalid date/inference constraints"),
+    ):
+        migration._read_database_rows(admin, "regime_engine")
+
+
+def test_publisher_k5_suppressing_trigger_rolls_back_k4_update(
+    postgres_targets, tmp_path: Path
+) -> None:
+    gold, _, _ = _gold_pair()
+    host = postgres_targets["expected"]
+    migration_root = Path(__file__).resolve().parents[1] / "migrations"
+    with _local_admin(host) as admin:
+        admin.execute((migration_root / "001_regime_engine.sql").read_text())
+        admin.execute((migration_root / "005_summary_only_publication.sql").read_text())
+        admin.execute((migration_root / "006_compact_summary_table.sql").read_text())
+        admin.execute((migration_root / "007_date_keyed_summary_tables.sql").read_text())
+    password = tmp_path / "password"
+    password.write_text("unused by local cluster")
+    password.chmod(0o600)
+    destination = DatabaseSettings(host, 5432, "destination", "regime_writer", password)
+    models = {
+        k: (items[f"estimate-k{k}"].summary, items[f"estimate-k{k}"].inference)
+        for k, items in gold.items()
+    }
+    day = date(2026, 11, 24)
+    publish_models(destination, "regime_engine", day, models)
+    with _local_admin(host) as admin:
+        before = {
+            k: admin.execute(
+                f"SELECT payload,published_at FROM regime_engine.k{k} WHERE as_of_date=%s",
+                (datetime(2026, 11, 24, tzinfo=UTC),),
+            ).fetchone()
+            for k in (4, 5)
+        }
+        admin.execute("""
+            CREATE FUNCTION regime_engine.suppress_k5_insert() RETURNS trigger
+            LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+            CREATE TRIGGER suppress_k5 BEFORE INSERT ON regime_engine.k5
+            FOR EACH ROW EXECUTE FUNCTION regime_engine.suppress_k5_insert();
+        """)
+    changed = {
+        k: ({**summary, "model_id": f"{summary['model_id']}-new"}, states)
+        for k, (summary, states) in models.items()
+    }
+    with pytest.raises(RuntimeError, match="K=5 publication readback"):
+        publish_models(destination, "regime_engine", day, changed)
+    with _local_admin(host) as admin:
+        after = {
+            k: admin.execute(
+                f"SELECT payload,published_at FROM regime_engine.k{k} WHERE as_of_date=%s",
+                (datetime(2026, 11, 24, tzinfo=UTC),),
+            ).fetchone()
+            for k in (4, 5)
+        }
+        assert after == before
+        admin.execute("DROP TRIGGER suppress_k5 ON regime_engine.k5")
+        admin.execute("DROP FUNCTION regime_engine.suppress_k5_insert()")
 
 
 @pytest.mark.parametrize("constraint", ["missing", "weak", "unvalidated", "exact"])
@@ -1279,8 +1577,10 @@ def test_apply_checks_constraints_on_existing_summary_rows(
     for k in (4, 5):
         summary = loaded[k][f"estimate-k{k}"]
         row = summaries[k][0]
-        record = make_records(summary.summary, summary.inference, row.as_of_date)[0]
-        summaries[k][0] = replace(row, payload=json.dumps(record[4]), record_sha256=record[3])
+        legacy_payload = {**summary.summary, "record_type": "summary"}
+        summaries[k][0] = replace(
+            row, payload=json.dumps(legacy_payload), record_sha256=content_sha256(legacy_payload)
+        )
     host = postgres_targets["expected"]
     _seed_postgres(host, summaries)
     with _local_admin(host) as admin:
@@ -1323,13 +1623,11 @@ def test_apply_checks_constraints_on_existing_summary_rows(
     for k in (4, 5):
         with (
             _local_admin(host) as admin,
-            pytest.raises(psycopg.errors.CheckViolation, match=f"k{k}_summary_only"),
+            pytest.raises(psycopg.errors.CheckViolation, match=f"k{k}_summary_integrity"),
         ):
             admin.execute(
-                f"INSERT INTO regime_engine.k{k} "
-                "SELECT estimate_id, 1, as_of_date, 'state', now(), record_sha256, "
-                '\'{"record_type":"state"}\'::jsonb, published_at FROM regime_engine.'
-                f"k{k}"
+                f"INSERT INTO regime_engine.k{k} (as_of_date, payload, published_at) "
+                "VALUES ('2026-11-25 00:00:00+00', '{}'::jsonb, now())"
             )
 
 
