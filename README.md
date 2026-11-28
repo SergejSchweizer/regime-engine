@@ -41,7 +41,7 @@ Use `--cpus auto` (also the CLI default) to use the CPUs available to the proces
 
 The individual scheduled jobs use the same command with `--k 4` or `--k 5`. Each job writes its model to Gold; PostgreSQL publication waits until both matching Gold estimates are present and verified, then commits K4 and K5 together. A K4-only scheduled pass may therefore finish staging Gold without publishing; the queued K5 pass completes those paired transactions. `--start-date` and `--end-date` bound a backfill; `--as-of-date` runs one closed Tuesday. Dates must be Tuesdays and cannot be in the future. Each cutoff needs at least 504 complete observations.
 
-Estimate identity includes the Tuesday, shared K4/K5 source-prefix hash, feature policy, code and lockfile hashes, model configuration (including the training-window start), and runtime versions. A full backfill refits every eligible cutoff and atomically replaces the active PostgreSQL pair by date. `--compute_last_only` (also `--compute-last-only`) processes just the latest fully closed Tuesday and skips it only when its K4/K5 date pair verifies against Gold. Identity remains in Gold. `--dry-run` performs no persistence or database writes. To retry a completed run directly from Gold, use:
+Estimate identity includes the Tuesday, shared K4/K5 source-prefix hash, feature policy, code and lockfile hashes, model configuration (including the training-window start), and runtime versions. A full backfill refits every eligible cutoff and atomically replaces the active PostgreSQL pair by date. `--compute_missing_only` (also `--compute-missing-only`) processes just the latest fully closed Tuesday and skips it only when its K4/K5 date pair verifies against Gold. Identity remains in Gold. `--dry-run` performs no persistence or database writes. To retry a completed run directly from Gold, use:
 
 ```bash
 .venv/bin/python compute_regimes.py --retry-run-id <run_id>
@@ -96,12 +96,12 @@ The admin owns the database, destination schema, and tables. The runtime `regime
 
 ## Schedule and logs
 
-Cron command specification (do not install until the active backfill is complete): the crontab pins `CRON_TZ=Europe/Amsterdam`; both Tuesday 17:00 jobs use the repository `.venv`, `--cpus auto`, and `--compute_last_only`:
+For the Tuesday 17:00 Europe/Amsterdam schedule, configure both K jobs with the repository `.venv`, `--cpus auto`, and `--compute_missing_only` after deploying this CLI change:
 
 ```cron
 CRON_TZ=Europe/Amsterdam
-0 17 * * 2 cd /path/to/regime-engine && .venv/bin/python compute_regimes.py --compute_day_of_week tue --k 4 --cpus auto --compute_last_only
-0 17 * * 2 cd /path/to/regime-engine && .venv/bin/python compute_regimes.py --compute_day_of_week tue --k 5 --cpus auto --compute_last_only
+0 17 * * 2 cd /home/dev_engine/regime-engine && /home/dev_engine/regime-engine/.venv/bin/python /home/dev_engine/regime-engine/compute_regimes.py --compute_day_of_week tue --k 4 --cpus auto --compute_missing_only >/dev/null 2>&1
+0 17 * * 2 cd /home/dev_engine/regime-engine && /home/dev_engine/regime-engine/.venv/bin/python /home/dev_engine/regime-engine/compute_regimes.py --compute_day_of_week tue --k 5 --cpus auto --compute_missing_only >/dev/null 2>&1
 ```
 
 The shared file lock queues the K jobs. Each checks the latest fully closed Tuesday and skips only when the active K4/K5 date pair verifies against Gold; otherwise the complete pair is fitted/published transactionally.

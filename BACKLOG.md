@@ -97,11 +97,11 @@ Add the versioned `state_persistence` object to each Gold model summary and the 
 
 ### RE-009 — Date-keyed summary tables and Tuesday 17:00 schedule — implementation in progress; rollout pending
 
-Validate and privately archive every pre-migration PostgreSQL row against checksum-verified Gold, then retain only the latest complete verified K4/K5 pair per date. Active PostgreSQL tables have exactly `as_of_date TIMESTAMPTZ PRIMARY KEY`, `payload JSONB`, and `published_at TIMESTAMPTZ`; no estimate identity/hash/type keys are stored in active columns or payloads. Backfill all Tuesdays from 2010-01-05 through the latest fully closed Tuesday, then install two local `.venv` cron entries for Tuesday 17:00 Europe/Amsterdam, K4 and K5, each using `--cpus auto --compute_last_only`.
+Validate and privately archive every pre-migration PostgreSQL row against checksum-verified Gold, then retain only the latest complete verified K4/K5 pair per date. Active PostgreSQL tables have exactly `as_of_date TIMESTAMPTZ PRIMARY KEY`, `payload JSONB`, and `published_at TIMESTAMPTZ`; no estimate identity/hash/type keys are stored in active columns or payloads. Backfill all Tuesdays from 2010-01-05 through the latest fully closed Tuesday, then install two local `.venv` cron entries for Tuesday 17:00 Europe/Amsterdam, K4 and K5, each using `--cpus auto --compute_missing_only`.
 
 ## 7. Acceptance
 
-- `compute_regimes.py --compute_day_of_week tue --cpus auto` refits every eligible Tuesday from 2010-01-05 through the latest fully closed Tuesday and atomically replaces the active K4/K5 pair for each date. `--compute_last_only` restricts a run to the latest cutoff and skips only an already published pair verified against Gold.
+- `compute_regimes.py --compute_day_of_week tue --cpus auto` refits every eligible Tuesday from 2010-01-05 through the latest fully closed Tuesday and atomically replaces the active K4/K5 pair for each date. `--compute_missing_only` restricts a run to the latest cutoff and skips only an already published pair verified against Gold.
 - Both K-specific ordered feature lists match the local snapshot and tuple hashes.
 - Every included observation satisfies the Tuesday cutoff. Current revised source values may be used for older observations; the persisted vintage label discloses this limitation.
 - HMM fitting uses the full expanding window with no OOS/holdout split; persisted outputs include fit likelihoods, filtered regimes, and forecasts.
@@ -110,7 +110,7 @@ Validate and privately archive every pre-migration PostgreSQL row against checks
 - The command creates no plot/image files, no candidate/model ranking, and no OOS evaluation metrics.
 - Repeating the same cutoff is idempotent. Gold survives PostgreSQL outage and publication retry does not refit.
 - Gold payload and PostgreSQL references pass hash/content checks; both table writes for a cutoff are atomic.
-- Two `.venv` cron command specifications use Tuesday at 17:00 Europe/Amsterdam, one for K4 and one for K5, with `--cpus auto --compute_last_only`; install them only after the active backfill and migration are complete.
+- Two `.venv` cron command specifications use Tuesday at 17:00 Europe/Amsterdam, one for K4 and one for K5, with `--cpus auto --compute_missing_only`; install them only after the active backfill and migration are complete.
 - Both cron entries use the maximum CPU count available to the process, including its cgroup quota.
 - A clean deployment uses the local `.venv`, local feature snapshot, and protected database secret; the job needs no external evaluation/tracking service.
 
