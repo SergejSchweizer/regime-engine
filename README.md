@@ -96,15 +96,21 @@ The admin owns the database, destination schema, and tables. The runtime `regime
 
 ## Schedule and logs
 
-For the Tuesday 17:00 Europe/Amsterdam schedule, configure both K jobs with the repository `.venv`, `--cpus auto`, and `--compute_missing_only` after deploying this CLI change:
+The active crontab runs Tuesdays in `Europe/Amsterdam`, with K4 scheduled at 17:00 and K5 at 17:01. Both use the repository `.venv`, `--cpus auto`, and `--compute_missing_only`; the shared blocking compute lock keeps their work sequential:
 
 ```cron
 CRON_TZ=Europe/Amsterdam
-0 17 * * 2 cd /home/dev_engine/regime-engine && /home/dev_engine/regime-engine/.venv/bin/python /home/dev_engine/regime-engine/compute_regimes.py --compute_day_of_week tue --k 4 --cpus auto --compute_missing_only >/dev/null 2>&1
-0 17 * * 2 cd /home/dev_engine/regime-engine && /home/dev_engine/regime-engine/.venv/bin/python /home/dev_engine/regime-engine/compute_regimes.py --compute_day_of_week tue --k 5 --cpus auto --compute_missing_only >/dev/null 2>&1
+REGIME_ROOT=/home/dev_engine/regime-engine
+REGIME_PYTHON=/home/dev_engine/regime-engine/.venv/bin/python
+
+# Run K4 first at 17:00 local time.
+0 17 * * 2 cd "$REGIME_ROOT" && "$REGIME_PYTHON" "$REGIME_ROOT/compute_regimes.py" --compute_day_of_week tue --k 4 --cpus auto --compute_missing_only >/dev/null 2>&1
+
+# Launch K5 at 17:01; the blocking compute lock queues it until K4 finishes.
+1 17 * * 2 cd "$REGIME_ROOT" && "$REGIME_PYTHON" "$REGIME_ROOT/compute_regimes.py" --compute_day_of_week tue --k 5 --cpus auto --compute_missing_only >/dev/null 2>&1
 ```
 
-The shared file lock queues the K jobs. Each checks the latest fully closed Tuesday and skips only when the active K4/K5 date pair verifies against Gold; otherwise the complete pair is fitted/published transactionally.
+Each job checks the latest fully closed Tuesday and skips only when the active K4/K5 date pair verifies against Gold; otherwise the complete pair is fitted/published transactionally.
 
 The development test suite enforces at least 85% statement coverage with `pytest-cov`.
 

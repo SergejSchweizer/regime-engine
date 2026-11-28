@@ -17,8 +17,8 @@ def compute_lock(root: Path) -> Iterator[None]:
     descriptor = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
     os.chmod(path, 0o600)
     with os.fdopen(descriptor, "a+b") as stream:
-        # K4 and K5 run as separate scheduled commands at the same minute.
-        # Queue the second job instead of silently skipping it.
+        # Queue independently scheduled K jobs instead of skipping a cutoff
+        # when another process is already computing it.
         fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
         try:
             yield
