@@ -1,6 +1,6 @@
 # Regime Engine — Compute-Only Backlog
 
-Status: implementation, automated acceptance checks, full Tuesday backfill, and population audit are complete; sequential K4/K5 cron entries are active.
+Status: all implementation PRs are merged; implementation, acceptance tests, full Tuesday backfill, and PostgreSQL/Gold population audits are complete. Sequential K4/K5 cron entries are active.
 Scope: point-in-time estimates for every Tuesday starting 2010-01-05, K=4 and K=5 with fixed local feature lists, expanding windows ending at each `available_at` cutoff, Gold medallion persistence, and PostgreSQL publication. There is no model evaluation, holdout/OOS split, feature selection, model ranking, or image generation.
 
 ## 1. Target behavior
@@ -17,7 +17,7 @@ The default command processes every Tuesday from 2010-01-05 to the latest fully 
 - The fixed K4/K5 feature lists come only from the checked-in `data/engine_eval_feature_policy_v1.json`. The weekly executable reads that local file; it performs no remote feature selection or service lookup.
 - Run K4 and K5 independently with up to all process-available CPUs (or fewer if explicitly requested). Do not rank or compare them. Keep state IDs local to each estimate; do not promise that `state_0` means the same thing in another week.
 - Save Bronze source snapshots, Silver feature matrices, and complete Gold estimates before PostgreSQL publication. Weekly runs create no plots or image files.
-- Last-only reruns are date-idempotent and reuse verified Gold. A full backfill always refits under a unique computation generation, preserving older Gold vintages while replacing the date-keyed PostgreSQL active pair.
+- `--compute_missing_only` reruns the latest fully closed Tuesday only and reuses Gold when the published K4/K5 pair verifies. A full backfill always refits under a unique computation generation, preserving older Gold vintages while replacing the date-keyed PostgreSQL active pair.
 
 ## 2. Fixed local feature policy
 
@@ -63,27 +63,27 @@ Each active table stores one summary per UTC cutoff date in columns `as_of_date`
 
 ## 6. Atomic implementation work
 
-### RE-001 — CLI, configuration, and fixed feature file — implemented; verify in full run
+### RE-001 — CLI, configuration, and fixed feature file — implemented; full backfill verified
 
 Deliver the single `compute_regimes.py` entry point, argument validation, UTC cutoff handling, source/destination configuration, fixed feature snapshot loading/hash validation, secret-file support, and structured logging. The repository contains no remote evaluation client or network lookup.
 
-### RE-002 — Bronze source snapshot — implemented; verify in full run
+### RE-002 — Bronze source snapshot — implemented; full backfill verified
 
 Deliver repeatable-read, read-only extraction from `macro_loader.macro_features` using `available_at_utc`, deterministic as-of row selection, immutable Parquet snapshot, and manifest/checksum. Reject a stale source for scheduled runs; make any historical override explicit.
 
-### RE-003 — Silver projection and expanding-window planner — implemented; verify in full run
+### RE-003 — Silver projection and expanding-window planner — implemented; full backfill verified
 
 Deliver K-specific fixed feature projection, complete-case matrices, coverage diagnostics, cutoff plan, and deterministic estimate IDs. No fill, feature selection, or held-out period.
 
-### RE-004 — HMM fit, filtering, and forecasts — implemented; verify in full run
+### RE-004 — HMM fit, filtering, and forecasts — implemented; full backfill verified
 
 Deliver separate K4/K5 fits using the pinned settings, deterministic multistart selection, forward-filtered state probabilities, latest regime, forecast arrays, and typed invalid/error outcomes. No evaluation or comparison pipeline.
 
-### RE-005 — Gold persistence and resume — implemented; verify in full run
+### RE-005 — Gold persistence and resume — implemented; full backfill verified
 
 Deliver typed Gold Parquet/JSON/binary payloads, manifests/hashes, atomic commits, locking, idempotent resume, and retryable publication status. Enforce zero image artifacts.
 
-### RE-006 — PostgreSQL schema and publisher — implemented; compact schema rollout in progress
+### RE-006 — PostgreSQL schema and publisher — implemented; compact schema deployed and verified
 
 Deliver an admin-run migration for database `regime_engine`, schema `regime_engine`, tables `k4` and `k5`; transactionally publish validated Gold rows with idempotency and conflict rejection using `regime_writer`.
 
@@ -116,4 +116,4 @@ Validate and privately archive every pre-migration PostgreSQL row against checks
 
 ## 8. Deployment evidence
 
-Deployment and population audit completed on 2026-11-28. `regime_engine.k4` and `regime_engine.k5` each contain 882 summary rows, from 2010-01-05 through 2026-11-24, with UTC-midnight `as_of_date` primary keys and no legacy estimate identity/hash/type keys. The Tuesday schedule is active in `Europe/Amsterdam`: K4 at 17:00 and K5 at 17:01, using the repository `.venv`, `--cpus auto`, and `--compute_missing_only`; the shared blocking lock serializes compute work. Do not claim evaluation or OOS performance from this compute-only pipeline.
+Deployment and population audit completed on 2026-11-28. The installed CPython is 3.15.2; `uv pip check` reports all 24 locked packages compatible. The full suite passed 243 tests at 89.98% coverage (minimum 85%). The built-in read-only Gold/PostgreSQL audit verified 1,764 publications, 0 state rows, and an already-summary-only schema. `regime_engine.k4` and `regime_engine.k5` each contain 882 summary rows, from 2010-01-05 through 2026-11-24, with UTC-midnight `as_of_date` primary keys and no legacy estimate identity/hash/type keys. Gold run catalogs cover all 882 dates for both K values and report no image artifacts. The source view is readable by `macro_reader`. The Tuesday schedule is active in `Europe/Amsterdam`: K4 at 17:00 and K5 at 17:01, using the repository `.venv`, `--cpus auto`, and `--compute_missing_only`; the shared blocking lock serializes compute work. DEBUG records are present in `.logs` with directory/file modes 0700/0600. A fresh `uv sync` on this host needs a C++ compiler to build `hmmlearn==0.3.3`; the compiler is not installed, while the existing `.venv` and its locked dependencies pass checks and tests. Do not claim evaluation or OOS performance from this compute-only pipeline.
