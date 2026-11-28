@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import math
 import re
-from datetime import date
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -10,7 +13,7 @@ import psycopg
 from psycopg import sql
 
 from .config import DatabaseSettings, read_password
-from .medallion import _validate_inference_frame, content_sha256, inference_history
+from .medallion import _validate_inference_frame, inference_history, load_existing_estimate
 
 _IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]*$")
 
@@ -25,7 +28,7 @@ def make_records(
     summary: dict[str, Any],
     states: pd.DataFrame,
     as_of_date: date,
-) -> list[tuple[str, date, str, str, dict[str, Any]]]:
+) -> list[tuple[date, dict[str, Any]]]:
     inference = inference_history(states)
     _validate_inference_frame(states, summary, str(summary.get("estimate_id", "unknown")))
     if (
@@ -36,65 +39,139 @@ def make_records(
         raise RuntimeError(
             f"Publication inference differs from verified Gold: {summary['estimate_id']}"
         )
-    header = {**summary, "inference": inference, "record_type": "summary"}
-    return [
-        (
-            summary["estimate_id"],
-            as_of_date,
-            "summary",
-            content_sha256(header),
-            header,
-        )
-    ]
+    # Estimate identity and the payload digest remain in Gold. PostgreSQL exposes
+    # only the active date summary and its integrity-checked inference history.
+    header = {
+        **{
+            key: value
+            for key, value in summary.items()
+            if key not in {"estimate_id", "estimate_ids", "record_sha256", "record_type"}
+        },
+        "inference": inference,
+    }
+    return [(as_of_date, header)]
 
 
 def _canonical_json(value: Any) -> str:
-    def normalize(item: Any) -> Any:
-        if isinstance(item, dict):
-            return {key: normalize(nested) for key, nested in item.items()}
+    def encode(item: Any) -> str:
+        if item is None:
+            return "null"
+        if item is True:
+            return "true"
+        if item is False:
+            return "false"
+        if isinstance(item, str):
+            return json.dumps(item, ensure_ascii=False)
+        if isinstance(item, (int, Decimal, float)):
+            if isinstance(item, float):
+                if not math.isfinite(item):
+                    raise ValueError("JSON numbers must be finite")
+                number = Decimal(repr(item))
+            else:
+                number = Decimal(item)
+            if not number.is_finite():
+                raise ValueError("JSON numbers must be finite")
+            if number == 0:
+                return "0"
+            parts = number.as_tuple()
+            digits = list(parts.digits)
+            exponent = parts.exponent
+            while digits[-1] == 0:
+                digits.pop()
+                exponent += 1
+            coefficient = str(digits[0])
+            if len(digits) > 1:
+                coefficient += "." + "".join(str(digit) for digit in digits[1:])
+            sign = "-" if parts.sign else ""
+            return f"{sign}{coefficient}e{exponent + len(digits) - 1}"
         if isinstance(item, list):
-            return [normalize(nested) for nested in item]
-        if isinstance(item, float) and item == 0.0:
-            return 0.0
-        return item
+            return "[" + ",".join(encode(nested) for nested in item) + "]"
+        if isinstance(item, dict):
+            return (
+                "{"
+                + ",".join(
+                    json.dumps(key, ensure_ascii=False) + ":" + encode(item[key])
+                    for key in sorted(item)
+                )
+                + "}"
+            )
+        raise TypeError(f"Unsupported JSON value: {type(item).__name__}")
 
-    return json.dumps(
-        normalize(value),
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        allow_nan=False,
-    )
-
-
-def _assert_stored_records_match(
-    stored: list[tuple[Any, ...]],
-    records: list[tuple[str, date, str, str, dict[str, Any]]],
-    k: int,
-) -> set[int]:
-    if len(stored) > 1:
-        raise RuntimeError(f"Published K={k} contains multiple rows for one estimate")
-    if not stored:
-        return {0} if records else set()
-    row = stored[0]
-    record = records[0]
-    metadata_matches = row[0] == record[1] and row[1] == record[2] and row[2] == record[3]
-    payload_matches = (
-        row[4] is True if len(row) > 4 else _canonical_json(row[3]) == _canonical_json(record[4])
-    )
-    if not metadata_matches or not payload_matches:
-        raise RuntimeError(f"Published K={k} summary differs from its Gold payload")
-    return set()
+    return encode(value)
 
 
-def find_published_estimate_ids(
+def _decode_jsonb(value: Any) -> Any:
+    if isinstance(value, str):
+        return json.loads(value, parse_int=Decimal, parse_float=Decimal)
+    return value
+
+
+def _has_gold_pair_lineage(
+    medallion_dir: Path,
+    estimate_ids: dict[int, str],
+    summaries: dict[int, dict[str, Any]],
+    as_of_date: date,
+) -> bool:
+    expected_ids = {str(k): estimate_ids[k] for k in (4, 5)}
+    catalog = medallion_dir / "gold" / "_metadata" / "regime_engine"
+    for path in catalog.glob("run_id=*/run.json"):
+        try:
+            metadata = json.loads(path.read_text(encoding="utf-8"))
+        except OSError, ValueError:
+            continue
+        run_id = path.parent.name.removeprefix("run_id=")
+        ids = metadata.get("estimate_ids")
+        lineage = metadata.get("lineage")
+        if not isinstance(lineage, dict):
+            continue
+        if (
+            metadata.get("run_id") != run_id
+            or ids != expected_ids
+            or lineage.get("estimate_ids", ids) != expected_ids
+            or metadata.get("as_of_date") != as_of_date.isoformat()
+            or set(metadata.get("completed_ks", [4, 5])) != {4, 5}
+        ):
+            continue
+        source_sha = metadata.get("source_sha256") or lineage.get("source_sha256")
+        if not source_sha:
+            continue
+        source_sha_by_k = lineage.get("source_sha256_by_k", {})
+        consistent = True
+        tuple_hashes = lineage.get("feature_tuple_sha256_by_k", {})
+        for k in (4, 5):
+            summary = summaries[k]
+            if summary.get("as_of_date") != as_of_date.isoformat():
+                consistent = False
+                break
+            if summary.get("source_sha256") not in (None, source_sha, source_sha_by_k.get(str(k))):
+                consistent = False
+                break
+            if tuple_hashes.get(str(k)) not in (None, summary.get("feature_tuple_sha256")):
+                consistent = False
+                break
+            for key in ("feature_policy_sha256", "code_sha256", "model_config_sha256"):
+                declared = lineage.get(key, metadata.get(key))
+                if declared is not None and summary.get(key) != declared:
+                    consistent = False
+                    break
+            if not consistent:
+                break
+            declared_pair = summary.get("estimate_ids")
+            if declared_pair is not None and declared_pair != expected_ids:
+                consistent = False
+                break
+        if consistent:
+            return True
+    return False
+
+
+def has_verified_published_pair(
     settings: DatabaseSettings,
     schema: str,
-    ks: tuple[int, ...],
-    estimate_ids: list[str],
-) -> set[str]:
-    if not estimate_ids or not ks:
-        return set()
+    as_of_date: date,
+    medallion_dir: Path,
+) -> bool:
+    """Return true when both active date rows independently match verified Gold."""
     password = read_password(settings.password_file)
     conninfo = {
         "host": settings.host,
@@ -104,16 +181,57 @@ def find_published_estimate_ids(
         "password": password,
         "sslmode": "disable",
         "connect_timeout": 10,
-        "application_name": "regime-engine-resume-check",
+        "application_name": "regime-engine-last-only-check",
     }
-    query = sql.SQL(" UNION ").join(
-        sql.SQL(
-            "SELECT estimate_id FROM {}.{} WHERE record_type='summary' AND estimate_id = ANY(%s)"
-        ).format(_id(schema), _id(f"k{k}"))
-        for k in ks
-    )
+    rows: dict[int, tuple[dict[str, Any], datetime]] = {}
     with psycopg.connect(**conninfo, autocommit=True) as conn:
-        return {row[0] for row in conn.execute(query, (estimate_ids,) * len(ks)).fetchall()}
+        for k in (4, 5):
+            found = conn.execute(
+                sql.SQL(
+                    "SELECT payload::text, published_at FROM {}.{} "
+                    "WHERE as_of_date=(%s::date::timestamp AT TIME ZONE 'UTC')"
+                ).format(_id(schema), _id(f"k{k}")),
+                (as_of_date,),
+            ).fetchall()
+            if not found:
+                return False
+            if len(found) != 1 or found[0][1] is None:
+                raise RuntimeError(f"Published K={k} has an invalid date summary")
+            payload = _decode_jsonb(found[0][0])
+            if (
+                not isinstance(payload, dict)
+                or {"estimate_id", "estimate_ids", "record_sha256", "record_type"} & payload.keys()
+            ):
+                raise RuntimeError(f"Published K={k} payload contains forbidden identity fields")
+            rows[k] = (payload, found[0][1])
+
+    verified: dict[int, str] = {}
+    gold_summaries: dict[int, dict[str, Any]] = {}
+    for k in (4, 5):
+        payload = rows[k][0]
+        if payload.get("k") != k or payload.get("as_of_date") != as_of_date.isoformat():
+            return False
+        manifest_path = payload.get("gold_estimate_manifest_path")
+        match = re.search(r"estimate_id=([^/]+)", str(manifest_path))
+        if not match:
+            return False
+        estimate_id = match.group(1)
+        cached = load_existing_estimate(medallion_dir, estimate_id, {"estimate_id": estimate_id})
+        if cached is None:
+            return False
+        summary, states = cached
+        if date.fromisoformat(summary["as_of_date"]) != as_of_date:
+            return False
+        expected = make_records(summary, states, as_of_date)[0][1]
+        if _canonical_json(expected) != _canonical_json(payload):
+            return False
+        verified[k] = estimate_id
+        gold_summaries[k] = summary
+    return (
+        rows[4][1] == rows[5][1]
+        and verified[4] != verified[5]
+        and _has_gold_pair_lineage(medallion_dir, verified, gold_summaries, as_of_date)
+    )
 
 
 def publish_models(
@@ -136,78 +254,64 @@ def publish_models(
         "application_name": "regime-engine-publisher",
     }
     insert_template = sql.SQL(
-        """INSERT INTO {}.{} (
-             estimate_id, as_of_date, record_type, record_sha256, payload, published_at
-           ) VALUES (%s,%s,%s,%s,%s::jsonb,COALESCE(%s::timestamptz, transaction_timestamp()))
-           ON CONFLICT (estimate_id) DO NOTHING"""
+        """INSERT INTO {}.{} (as_of_date, payload, published_at)
+           VALUES ((%s::date::timestamp AT TIME ZONE 'UTC'),%s::jsonb,transaction_timestamp())
+           ON CONFLICT (as_of_date) DO UPDATE SET
+             payload=EXCLUDED.payload, published_at=EXCLUDED.published_at"""
+    )
+    verify_template = sql.SQL(
+        "SELECT as_of_date, payload = %s::jsonb, published_at FROM {}.{} "
+        "WHERE as_of_date=(%s::date::timestamp AT TIME ZONE 'UTC')"
     )
     with psycopg.connect(**conninfo, autocommit=False) as conn:
         try:
             with conn.cursor() as cursor:
-                prepared: dict[
-                    int, tuple[dict[str, Any], list[tuple[str, date, str, str, dict[str, Any]]]]
-                ] = {}
-                stored_by_k: dict[int, list[tuple[Any, ...]]] = {}
+                prepared: dict[int, tuple[dict[str, Any], list[tuple[date, dict[str, Any]]]]] = {}
                 for k in sorted(models):
                     summary, states = models[k]
-                    table = _id(f"k{k}")
+                    if summary.get("k") != k or summary.get("as_of_date") != as_of_date.isoformat():
+                        raise ValueError(f"K={k} summary identity does not match publication date")
                     records = make_records(summary, states, as_of_date)
                     prepared[k] = (summary, records)
-                    query = sql.SQL(
-                        "SELECT existing.as_of_date, existing.record_type, "
-                        "existing.record_sha256, existing.payload, "
-                        "existing.payload = %s::jsonb, existing.published_at "
-                        "FROM {}.{} AS existing WHERE existing.estimate_id=%s"
-                    ).format(_id(schema), table)
-                    expected_json = json.dumps(records[0][4], ensure_ascii=False, allow_nan=False)
-                    cursor.execute(query, (expected_json, summary["estimate_id"]))
-                    stored = cursor.fetchall()
-                    _assert_stored_records_match(stored, records, k)
-                    if stored and stored[0][5] is None:
-                        raise RuntimeError(f"Published K={k} summary has a null publication time")
-                    stored_by_k[k] = stored
-
-                publication_times = {rows[0][5] for rows in stored_by_k.values() if rows}
-                if len(publication_times) > 1:
-                    raise RuntimeError("Existing K4/K5 summaries have different publication times")
-                shared_published_at = next(iter(publication_times), None)
-
+                # Both upserts share this transaction; either both active rows
+                # advance to the new Gold generation or neither one does.
                 for k in sorted(models):
-                    summary, records = prepared[k]
-                    if stored_by_k[k]:
-                        continue
+                    _, records = prepared[k]
                     insert = insert_template.format(_id(schema), _id(f"k{k}"))
                     cursor.executemany(
                         insert,
                         [
-                            (
-                                *record[:-1],
-                                json.dumps(record[-1], ensure_ascii=False, allow_nan=False),
-                                shared_published_at,
-                            )
+                            (record[0], json.dumps(record[1], ensure_ascii=False, allow_nan=False))
                             for record in records
                         ],
                     )
-
-                final_publication_times = set()
-                for k in sorted(models):
-                    summary, records = prepared[k]
-                    query = sql.SQL(
-                        "SELECT existing.as_of_date, existing.record_type, "
-                        "existing.record_sha256, existing.payload, "
-                        "existing.payload = %s::jsonb, existing.published_at "
-                        "FROM {}.{} AS existing WHERE existing.estimate_id=%s"
-                    ).format(_id(schema), _id(f"k{k}"))
-                    expected_json = json.dumps(records[0][4], ensure_ascii=False, allow_nan=False)
-                    cursor.execute(query, (expected_json, summary["estimate_id"]))
-                    stored = cursor.fetchall()
-                    if _assert_stored_records_match(stored, records, k):
-                        raise RuntimeError(f"Published K={k} is still missing its Gold summary")
-                    if not stored or stored[0][5] is None:
-                        raise RuntimeError(f"Published K={k} summary has a null publication time")
-                    final_publication_times.add(stored[0][5])
-                if len(final_publication_times) != 1:
-                    raise RuntimeError("Published K4/K5 summaries do not share a publication time")
+                observed_publication_times = []
+                expected_midnight = datetime.combine(as_of_date, datetime.min.time(), UTC)
+                for k in (4, 5):
+                    _, records = prepared[k]
+                    _, expected_payload = records[0]
+                    verify = verify_template.format(_id(schema), _id(f"k{k}"))
+                    cursor.execute(
+                        verify,
+                        (
+                            json.dumps(expected_payload, ensure_ascii=False, allow_nan=False),
+                            as_of_date,
+                        ),
+                    )
+                    found = cursor.fetchall()
+                    if (
+                        len(found) != 1
+                        or found[0][0] != expected_midnight
+                        or found[0][1] is not True
+                        or found[0][2] is None
+                    ):
+                        raise RuntimeError(
+                            f"PostgreSQL K={k} publication readback differs from the "
+                            "verified summary"
+                        )
+                    observed_publication_times.append(found[0][2])
+                if observed_publication_times[0] != observed_publication_times[1]:
+                    raise RuntimeError("PostgreSQL K4/K5 publication timestamps differ")
             conn.commit()
         except Exception:
             conn.rollback()

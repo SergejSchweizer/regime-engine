@@ -27,6 +27,39 @@ def test_start_date_rejects_non_tuesday(monkeypatch) -> None:
         compute_regimes.parse_args()
 
 
+@pytest.mark.parametrize("flag", ["--compute_last_only", "--compute-last-only"])
+def test_last_only_flag_aliases(monkeypatch, flag) -> None:
+    monkeypatch.setattr("sys.argv", ["compute_regimes", flag])
+    assert compute_regimes.parse_args().compute_last_only
+
+
+def test_last_only_rejects_explicit_range(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "sys.argv", ["compute_regimes", "--compute-last-only", "--end-date", "2026-11-24"]
+    )
+    with pytest.raises(SystemExit):
+        compute_regimes.main()
+
+
+def test_last_only_dispatches_single_latest_closed_tuesday(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr("sys.argv", ["compute_regimes", "--compute-last-only", "--cpus", "auto"])
+    monkeypatch.setattr(compute_regimes, "get_settings", lambda: SimpleNamespace(log_dir=tmp_path))
+    monkeypatch.setattr(
+        compute_regimes, "configure_logging", lambda *_: __import__("logging").getLogger()
+    )
+    monkeypatch.setattr(compute_regimes, "latest_closed_weekday", lambda _: date(2026, 11, 24))
+    seen = {}
+
+    def backfill(settings, start, end, cpus, **kwargs):
+        seen.update(start=start, end=end, cpus=cpus, **kwargs)
+        return {"failed_cutoffs": 0, "failures": []}
+
+    monkeypatch.setattr(compute_regimes, "run_tuesday_backfill", backfill)
+    assert compute_regimes.main() == 0
+    assert seen["start"] == seen["end"] == date(2026, 11, 24)
+    assert seen["last_only"] is True
+
+
 def test_compare_estimates_parses_an_explicit_current_reference_pair(monkeypatch) -> None:
     monkeypatch.setattr(
         "sys.argv",
