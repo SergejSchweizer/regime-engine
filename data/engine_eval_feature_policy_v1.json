@@ -1,0 +1,45 @@
+{
+  "schema_version": "fixed-regime-features.v1",
+  "policy_id": "global-regime-v6-native-fixed-per-k",
+  "source": {
+    "evaluation_id": "global-regime-v6-native",
+    "source_build_id": "20261013T110756Z",
+    "evaluation_plan_sha256": "02548f93f275c0c8d0f2b1696304ea866b6744b7c371dac781614de2173eee51",
+    "completed_at_utc": "2026-10-24T16:10:36.921Z",
+    "data_pin_id": "b1c4d9cf9155255c8a867c6e4b255549318f896a42ac3822fe238e673068fc04",
+    "feature_selection_definition_sha256": "476e4bdd7b26ca3c01fb095e8f2f3ee3b640103d683d1acc95e00371a64a66d8",
+    "selection_policy": "TRAIN-only per-K feature selection in the pinned source evaluation"
+  },
+  "feature_tuple_hash": {
+    "algorithm": "sha256",
+    "serialization": "UTF-8 compact JSON array; preserve feature order; no spaces"
+  },
+  "fixed_feature_sets": {
+    "4": {
+      "model_id": "gaussian_hmm_k4_full",
+      "features": [
+        "vstoxx_log_level",
+        "vstoxx_delta_1obs",
+        "usd_broad_log_level",
+        "usd_broad_delta_20obs",
+        "vix_return_geom_20obs_pct"
+      ],
+      "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0"
+    },
+    "5": {
+      "model_id": "gaussian_hmm_k5_full",
+      "features": [
+        "vstoxx_log_level",
+        "vstoxx_delta_1obs",
+        "move_log_return_5obs",
+        "usd_broad_log_level",
+        "vix1y_volatility_5obs"
+      ],
+      "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134"
+    }
+  },
+  "runtime_policy": {
+    "weekly_reselection": false,
+    "only_change_with_new_reviewed_feature_snapshot": true
+  }
+}

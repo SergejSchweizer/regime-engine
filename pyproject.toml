@@ -1,0 +1,48 @@
+[project]
+name = "regime-engine"
+version = "0.1.0"
+description = "Compute weekly K4/K5 Gaussian HMM regimes from macro_loader data."
+requires-python = ">=3.15,<3.16"
+dependencies = [
+  "hmmlearn==0.3.3",
+  "joblib>=1.4,<2",
+  "numpy>=2.1,<3",
+  "pandas>=2.2,<4",
+  "pyarrow>=19,<30",
+  "psycopg[binary]>=3.2,<4",
+  "python-dotenv>=1.0,<2",
+  "scikit-learn>=1.6,<2",
+  "scipy>=1.14,<2",
+  "threadpoolctl>=3.5,<5",
+]
+
+[project.scripts]
+regime-summary-migrate = "regime_engine.migration_cli:main"
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3,<9",
+  "pytest-cov>=6,<8",
+  "ruff>=0.11,<1",
+]
+
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/regime_engine"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --cov=regime_engine --cov=compute_regimes --cov-report=term-missing --cov-fail-under=85"
+
+[tool.coverage.run]
+source = ["src/regime_engine", "compute_regimes.py"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py315"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

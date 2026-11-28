@@ -1,171 +1,119 @@
-# Regime Engine — Implementation Backlog
+# Regime Engine — Compute-Only Backlog
 
-Status: proposed; all PRs OPEN (planning IDs, not GitHub PR numbers).
-Scope: weekly independent K=4 and K=5 Gaussian HMM point-in-time estimates, using historically proven K-specific native feature subsets, expanding TRAIN windows, Parquet/Polars medallion and a separate PostgreSQL publisher.
+Status: implementation and automated acceptance checks are complete; the full Tuesday backfill and post-backfill population audit are pending.
+Scope: point-in-time estimates for every Tuesday starting 2010-01-05, K=4 and K=5 with fixed local feature lists, expanding windows ending at each `available_at` cutoff, Gold medallion persistence, and PostgreSQL publication. There is no model evaluation, holdout/OOS split, feature selection, model ranking, or image generation.
 
-## 1. Target contract
+## 1. Target behavior
 
 ```bash
-python compute_regimes.py --k=4 --compute_day_of_week=tue --cpus=4
-python compute_regimes.py --k=5 --compute_day_of_week=tue --cpus=4
-python publish_regimes.py --k=4
-python publish_regimes.py --k=5
+.venv/bin/python compute_regimes.py --compute_day_of_week tue --cpus auto
 ```
 
-The compute entry point supports historical backfill and incremental catch-up; no separate research run, feature-discovery search, final deployment refit, automatic model registration or promotion. Daily native observations are retained at their original frequency; Tuesday is the estimation schedule, not the HMM time step. Each scheduled cutoff gets an independent multistart estimate and forecast; publishing never triggers estimation.
+The default command processes every Tuesday from 2010-01-05 to the latest fully closed Tuesday, for K=4 and K=5. Use `--start-date` and `--end-date` to bound the interval; `--as-of-date` runs one cutoff. An optional `--k 4|5` supports a deliberate single-K rerun. Gold is persisted per K before publication, so a retry can reuse a completed model. PostgreSQL publication for a complete K4/K5 cutoff is transactional.
 
-Design choices (version in configuration, record in lineage):
-- Default timezone UTC and cutoff Tuesday 23:59:59.999999 UTC (implemented as exclusive Wednesday 00:00 UTC); process only closed cutoffs. Production scheduler runs after cutoff and source readiness. Alternative timezone/time explicit; no dependence on host timezone.
-- Fixed training origin, configurable start; default earliest supported source history, 1,260 source TRAIN observations and >=504 complete TRAIN observations, excluding the latest retained inference row. Deployment overrides explicit; do not silently substitute 1,000 from example deployment settings.
-- Strict OOS-at-origin default: fit scaler and HMM on all retained rows before the latest complete available observation at cutoff; filter that single inference row by continuing terminal TRAIN alpha; forecast from that alpha. No later data, no final fit on full backfill, no rewriting past states with latest parameters. If latest row already used at a prior cutoff, mark unchanged origin/stale, never silently manufacture a fresh observation.
-- Native source contract: long format, observation timestamp distinct from availability timestamp, loader-published availability governs every slice. Use latest observation per availability timestamp, then selected feature projection; no fill/interpolation, no recomputation of native transforms. Reject nonfinite source values, duplicate/conflicting keys and invalid timestamps; nulls are missing. Preserve source clock for minimum counts separately from complete-case model clock.
-- Source and sink connection settings separate, supplied by deployment env/password file, never committed. Source read-only; destination database regime_engine, schema public by default, tables k4 and k5 (unquoted PostgreSQL identifiers). Configure host/port in deployment. No network or credential values in this public repository.
-- Historical data availability is only as reliable as upstream vintages: if source overwrites earlier values, available_at alone cannot prove true historical point-in-time safety. Record vintage verification status; never call a retrospective reconstruction live-issued evidence.
-- State IDs are local to each estimate, consistent with upstream fold-local identity. No semantic bull/bear names or guaranteed cross-week state identities. Optional future alignment is a separate downstream design, not a prerequisite.
+- The scheduled weekday and cutoff are Tuesday in UTC. For each Tuesday, the inclusive data cutoff is Tuesday 23:59:59.999999 UTC (exclusive Wednesday 00:00 UTC).
+- The macro_loader relation retains only one current value per observation/feature. Its `available_at_utc` is generated from the next weekday, not a provider release timestamp. Historical revisions cannot be reconstructed; all historical results must be labelled `retrospective_current_snapshot`, not claimed as true point-in-time vintages. The cutoff still excludes observations dated after the Tuesday.
+- Use the full expanding history from `REGIME_TRAINING_START_DATE` (default `2006-01-01`) through the latest complete observation available by the cutoff. The estimate schedule starts on `2010-01-05`; the training origin is separate and included in estimate identity. There is no train/test partition. The full eligible window is used to fit the model and calculate filtered states.
+- The fixed K4/K5 feature lists come only from the checked-in `data/engine_eval_feature_policy_v1.json`. The weekly executable reads that local file; it performs no remote feature selection or service lookup.
+- Run K4 and K5 independently with up to all process-available CPUs (or fewer if explicitly requested). Do not rank or compare them. Keep state IDs local to each estimate; do not promise that `state_0` means the same thing in another week.
+- Save Bronze source snapshots, Silver feature matrices, and complete Gold estimates before PostgreSQL publication. Weekly runs create no plots or image files.
+- A rerun for the same cutoff and input/config/code hashes is idempotent. Published estimate IDs are checked before fitting. If only PostgreSQL publication failed, retry from hash-verified Gold without refitting or reading `macro_loader`.
 
-## 2. Historical feature policy (mandatory, independent per K)
+## 2. Fixed local feature policy
 
-Do not hardcode assumed winners, use one shared list for K4/K5, use the latest final-refit feature set for the entire history, or select individually frequent columns into an untested subset.
+The ordered per-K feature lists and their source provenance are pinned in [data/engine_eval_feature_policy_v1.json](data/engine_eval_feature_policy_v1.json); verify against [data/engine_eval_feature_policy_v1.sha256](data/engine_eval_feature_policy_v1.sha256). The names and order are part of each estimate identity. Any mismatch, missing feature, or hash failure stops that K and records an explicit error. Do not select features during a weekly run.
 
-Use the exact ordered subsets evaluated by the research engine, independently for gaussian_hmm_k4_full and gaussian_hmm_k5_full. The upstream implementation produces per-fold candidate evidence in candidate-metrics.parquet and selection-summary.json (generated by observation_refit.py; evidence.py defines the fold comparison), including state_count, feature_names, validity, selection eligibility, inner predictive-gain evidence and fold metadata (TRAIN cutoff and OOS last timestamp). The cross-K selected flag is NOT the per-K winner criterion. A model package feature_order may be useful as cross-check, not a substitute for longitudinal evidence.
+| K | Model | Fixed ordered features | Tuple SHA-256 |
+|---|---|---|---|
+| 4 | `gaussian_hmm_k4_full` | `vstoxx_log_level`, `vstoxx_delta_1obs`, `usd_broad_log_level`, `usd_broad_delta_20obs`, `vix_return_geom_20obs_pct` | `737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0` |
+| 5 | `gaussian_hmm_k5_full` | `vstoxx_log_level`, `vstoxx_delta_1obs`, `move_log_return_5obs`, `usd_broad_log_level`, `vix1y_volatility_5obs` | `0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134` |
 
-Default policy: historical-consensus-v1, a proposed deterministic consensus on exact tested feature tuples:
-1. Pin one compatible evaluation/profile/source contract and evidence manifest. One unique fold per K per evaluation plan; never pool duplicates from reruns, incompatible target policies or overlapping alternative plans. Preserve original ordered names, canonicalize for hashing; do not union features.
-2. A fold contributes only if its K-specific TRAIN-selected subset passes the upstream eligibility and statistical validity gates, is supported by evidence and its completed OOS evidence ends no later than the decision cutoff. Use OOS validity only as an admission gate, not OOS density as a tuning metric. Require evidence publication time <= cutoff for live-issued claims. For reconstructed history with later-created artifacts, use the historical information cutoff, record actual evidence creation time and mark retrospective; do not backdate publication.
-3. At each Tuesday, rank distinct exact tuples by number of eligible completed fold occurrences, descending; tie-break by most recent eligible OOS completion, then canonical tuple hash ascending. Require >=3 eligible completed folds in total and >=2 occurrences of the winning exact tuple (proposed conservative defaults, configurable, not upstream thresholds). No eligible consensus => explicit no_feature_consensus result, no fit. Never substitute K5 for K4 or choose a least-bad invalid tuple. Record supporting folds, denominator, frequency, tie-break and policy version.
-4. Re-evaluate the consensus only when new eligible evidence becomes available; freeze the selected tuple between updates. Fit fresh HMMs each scheduled date even with unchanged features when new observations exist. Future evidence cannot modify earlier decisions for the same pinned evidence history. Immutable manifests and run identities enable replay.
-5. Export a report showing actual K4/K5 tuple rankings, inclusion frequencies, fold support and date coverage, current winners and effective history. Individual inclusion rates are diagnostic only. Compare against latest-valid-per-K and final package subsets as diagnostics, without changing default policy. Never compare raw HMM likelihood/AIC/BIC across feature dimensions.
-6. Optional frozen-consensus mode: select once using the same policy at an explicit selection cutoff and use the exact tuple for dates >= cutoff; earlier dates disabled unless an explicit retrospective mode is requested. Distinguish policy modes in identities and outputs.
+The upstream selection policy recorded in the local snapshot is TRAIN-only; OOS outcomes were descriptive validation and are not used by this script. The script itself computes no OOS data or evaluation metrics.
 
-If actual evidence is missing, pruned, lacks timestamps, validity or compatible provenance, fail closed and instruct operator to export it on the authorized research host. Do not scrape private artifacts into public Git. The repository includes synthetic QA fixtures only. Actual production feature lists must be derived from real historical evidence on the private deployment host; no winners are asserted in this backlog.
+## 3. Source, medallion, and cutoff rules
 
-## 3. Statistical reference contract
+- Source PostgreSQL access is read-only: database `macro_loader`, materialized view `macro_loader.macro_features`, columns `timestamp_m1`, `available_at_utc`, `feature_name`, and `value`. Use the `macro_reader` role; its password is loaded only from a protected secret file. Host/port default to `10.10.1.3:54321`, TLS disabled, and remain deployment-configurable.
+- Bronze stores an immutable Parquet snapshot with source identity, capture time, cutoff, `available_at` range, row counts, and SHA-256. It preserves original observation and availability timestamps and nulls.
+- Silver projects the exact ordered feature list separately for K4 and K5, retains complete cases without filling or interpolation, and stores source-row mapping and coverage counts. Scaler values are computed from this cutoff's expanding window only.
+- Gold stores one immutable estimate per K and cutoff, keyed by a deterministic estimate ID derived from K, cutoff, fixed feature tuple/hash, source-prefix hash, statistical config, and code revision. It contains the complete HMM fit and current filtered state data; the PostgreSQL summary references the verified Gold estimate manifest path and SHA-256.
+- Each K-specific job first commits its own Gold estimate. PostgreSQL publication waits until both matching Gold estimates are present and verified, then commits both tables in one transaction. A database outage never loses a completed estimate. A checksum or identity conflict fails closed; there is no silent overwrite.
 
-Mirror the research profile and reference math; preserve upstream version/commit identity in deployment configuration. Use Gaussian full covariance HMM, hmmlearn==0.3.3, log implementation, seeds [11,23,37,53,71,89,107,131], n_iter=1000, tol=1e-4, min_covar=1e-6, startprob_prior=1, transmat_prior=1, means_prior=0, means_weight=0, covars_prior=0.01, covars_weight=1, params/init_params=stmc. Verify against reference before claiming parity.
-- Standardize on complete TRAIN only using population variance (ddof=0), variance >1e-12. Full-covariance parameter count (K-1)+K(K-1)+Kd+Kd(d+1)/2 <= retained TRAIN count.
-- >=6 valid starts of 8; use global maximum finite TRAIN log likelihood with reference tie tolerance and deterministic seed selection. Validate exact convergence/history policy, numerical regression handling, probability normalization, covariance symmetry/positive definiteness and causal TRAIN occupancy (hard >=0.03, soft >=0.05); use reference gate order, not selection of a lower likelihood fit after winner fails.
-- Causal forward filter, not Viterbi or smoothed history for published probabilities. Continue TRAIN alpha into inference row. For h in [1,2,3,7,14,30], p_h = alpha @ A**h. Return mixture mean and total covariance, in scaled and native feature coordinates. Horizon is retained observation steps, not calendar days.
-- Numerical parity against pinned upstream functions on identical synthetic matrices and seeds is required; no copying private source into public Git without authorization. Independent implementation or privately installed reference adapter acceptable if pinned and tested.
+## 4. HMM calculation and stored values
 
-## 4. PR execution and QA rules
+Fit one Gaussian full-covariance HMM for each K on all complete rows in that estimate's expanding window. Use the pinned profile: `hmmlearn==0.3.3`, log implementation, primary seeds `[11,23,37,53,71,89,107,131]`, fallback seeds `[149,167,179,191,211,223]` when fewer than six primary starts are valid, `n_iter=1000`, `tol=1e-4`, `min_covar=1e-6`, and the documented priors. Fit the scaler on the same eligible window. Reject material likelihood regressions and limit native thread pools within each seed worker. Choose the highest finite TRAIN log-likelihood among valid deterministic starts; this selects a fit initialization, not a competing model. Require at least six valid starts across the primary and fallback sets; otherwise record an invalid estimate and do not publish it.
 
-Every PR is atomic and independently mergeable after its listed dependencies: complete implementation, tests, docs and migration/rollback notes in the same PR; no placeholder passing behavior, no TODO-only production paths. Tests may use synthetic fixtures and local disposable PostgreSQL; no production credentials, writes, network-dependent merge gates, full research evaluation or GitHub Actions. Run focused tests during development and one full local gate before merge: locked environment sync, Ruff check/format, Mypy, pytest (unit + applicable local integration) with >=90% line coverage on changed production modules; critical negative branches explicitly exercised. Record actual command, exit status and test counts in PR body. Scope Conventional Commits; branch per PR; do not merge failing gates. Production acceptance is separate from hermetic QA. All listed QA is required, not optional follow-up.
+For each estimate, Gold must store:
 
-## 5. Atomic PRs
+- Cutoff, K, feature names/order/hash, input snapshot/prefix hashes, row counts, source timestamps, scaler means/scales, code/config hashes, start seed outcomes, winner seed, convergence and fit diagnostics.
+- Training log-likelihood total and per observation; no OOS likelihood, AIC/BIC, fold scores, or cross-model ranking.
+- Start probabilities, transition matrix, state means and full covariances in scaled and feature coordinates, state IDs, model/package manifest and hashes.
+- Filtered state probabilities for the eligible window with timestamps; latest state probabilities, argmax state, confidence, entropy, and predictive log density.
+- A versioned state-persistence summary in the single estimate summary record: HMM-implied dwell, filtered-argmax run lengths and survival with censoring, calendar-time occupancy and completed-run durations. Long observation gaps are excluded from calendar exposure. Confidence intervals state their conditional-on-decoding interpretation.
+- A read-only, explicit two-estimate comparison that maps local Gaussian states by native-unit emission mean and covariance, reports all candidate distances and marks matched, unmatched, or ambiguous assignments. It does not relabel states or infer a transitive identity chain.
+- Forecast probabilities, means, and total covariances for horizons 1, 2, 3, 7, 14, and 30 retained observations, with timestamps and feature order.
+- Runtime, warnings, exceptions with secrets redacted, status/reason, checkpoint information, and publication receipt.
 
-### RE-001 — Bootstrap, contracts and CLI skeleton
-Depends: none.
-Deliver: pyproject + lock, src package, argparse entry points, validated K=4/5, weekday and positive CPU flags, config precedence and UTC cutoff contract, typed errors, structured logging, gitignore and local QA commands. Commands without implemented stages fail explicitly rather than reporting success. Document source/sink secret configuration and public-repo boundary.
-QA: parser defaults/invalid values, missing config, no secret logging, clean install, import safety on Windows/Linux, local quality gates.
-Done: both CLI help commands run; invalid inputs fail predictably; no network or compute on import.
+Store numeric arrays and time series as typed Parquet; nested metadata as canonical JSON; serialized model payloads as binary. Record schema/media type, byte size, and SHA-256 for each payload. Missing values require an explicit reason and are never encoded as zero. Weekly estimates store no plots, PNGs, SVGs, or other images.
 
-### RE-002 — Export historical per-K research evidence
-Depends: RE-001.
-Deliver: read-only exporter for pinned research evaluation artifacts (local export or MLflow exact run ID); manifest schema/version, artifact hashes, ordered tuple, K, fold ID, plan/profile/source/target IDs, TRAIN/OOS cutoff, eligibility/validity, gain diagnostics, publication time provenance. Map actual per-K candidate rows, not global selected flag; verify actual artifact schema on authorized host; support selection-summary cross-check; dedup/reject inconsistent copies. Save privately to bronze/evidence/<manifest_hash>/.
-QA: K4 vs K5 independent fixtures where global winner is another K; missing/incompatible evidence, duplicate reruns, invalid OOS, corruption, missing timestamps, altered feature order, no network during unit tests.
-Done: exporter can produce verified manifest from a real accessible evaluation export without registering/refitting models; if inaccessible, report blocked and never generate fabricated evidence.
+## 5. PostgreSQL destination
 
-### RE-003 — Causal longitudinal per-K consensus
-Depends: RE-002.
-Deliver: implement Section 2 exact-tuple ranking and as-of resolver; optional frozen mode; typed no-consensus outcome; effective interval history and private CSV/Parquet report with actual per-K winners, support and frequency. Version algorithm/thresholds and retain selection hash.
-QA: hand-calculated sequences with different K winners, tied counts/recency, duplicate folds, sparse support, invalid subsets, late evidence, future mutation invariance, frozen cutoff, input ordering determinism; individual top features not a valid tested tuple.
-Done: same cutoff and eligible evidence yields identical tuple/hash; adding future evidence does not change older decisions. No dependence on final-refit artifact. Distinguish reconstructed from live-issued history.
+Use **one database** named `regime_engine`, schema `regime_engine`, and two tables: `k4` and `k5` (unquoted PostgreSQL identifiers, therefore lowercase). Connect with role `regime_writer`; load its password only from a protected secret file. Host/port default to `10.10.1.3:54321`, TLS disabled, configurable for deployment. Admin-run migrations create the schema and tables, then grant only schema `USAGE` and table `SELECT, INSERT` to the runtime role. Never place a password in this repository, generated config, or logs.
 
-### RE-004 — PostgreSQL macro extraction and Bronze snapshot
-Depends: RE-001.
-Deliver: read-only repeatable-read transaction, source version and sync metadata checks, parameterized feature query using union of required exact subsets, latest observation per available_at before projection, consistent source clock including rows missing selected features, preserved nulls and original observation timestamp. Atomic immutable Parquet snapshot, manifest with hash, capture time and source build/version; validate source freshness and timestamp/vintage caveat. No DB reads per seed/date.
-QA: disposable PostgreSQL long-format fixture; duplicate/null/nonfinite/timezone rejection, latest-observation semantics with missing selected features, cutoff before/after release, sync mismatch, failed connection and interrupted write, no source mutation.
-Done: one pinned snapshot reusable for both K and backfills; unavailable/future data cannot enter cutoff slice.
+Each table stores one immutable row per estimate ID and cutoff, including feature tuple/hash, source/code/config provenance, retrospective-vintage label, current filtered state and confidence, transition/start probabilities, model parameters, training likelihood, forecasts, Gold payload hashes, and publication metadata. Verify both Gold estimates and publish K4/K5 in one transaction per cutoff; use insert-on-conflict with content equality and reject conflicts. On retry, reuse committed Gold rather than refitting.
 
-### RE-005 — Silver Polars native matrices
-Depends: RE-003, RE-004.
-Deliver: lazy Polars transformations and exact ordered tuple projection; preserve full source clock and complete-case retained clock; explicit missingness/coverage stats; Parquet partition by source snapshot and tuple hash, source/selection provenance, no global scaling. Shared read-only NumPy memmap prepared per tuple for numerical workers.
-QA: pivot and dtype parity with research source, all-null and partial rows, out-of-order input, feature order, missing column fail-closed, no filling, identical matrices on repeat, future values cannot alter earlier prefixes.
-Done: deterministic matrices and timestamp mapping; complete cases and source counts are independently auditable.
+## 6. Atomic implementation work
 
-### RE-006 — Weekly expanding-window planner
-Depends: RE-005.
-Deliver: UTC schedule, closed cutoffs and optional --start/--end/--min_train_observations; calculate source and retained index ranges per cutoff; resolve feature set as of each cutoff; fixed start, inference row held out; explicit skipped reason and stale origin; allow catch-up across missed weeks. Plan/hash no future observation count dependency.
-QA: known timestamp grids, weekends/holidays, missing Tuesday row, DST/timezone override, exact cutoff boundaries, minimum 1260/504 boundaries, end before current time, changing tuple dimensions, prefix/future-mutation invariance.
-Done: expected weekly plans with no overlapping future data; no partial future cutoff or extra final fit.
+### RE-001 — CLI, configuration, and fixed feature file — implemented; verify in full run
 
-### RE-007 — Single-seed HMM and TRAIN-only preprocessing
-Depends: RE-006.
-Deliver: pure fit kernel with exact profile settings, train-only scaler, parameter bound, numerical convergence/history and covariance checks, typed valid/invalid start result; store all required parameters and diagnostics, no smoothing-based output. Use explicit deterministic seed and one native math thread.
-QA: pinned reference comparison of scaler, parameter count, likelihood, HMM params (permutation-aware), degenerate features, nonfinite, singular covariance, numerical regression, nonconvergence, no leakage from inference row.
-Done: single seed independently reproducible on same locked environment; invalid fits never published.
+Deliver the single `compute_regimes.py` entry point, argument validation, UTC cutoff handling, source/destination configuration, fixed feature snapshot loading/hash validation, secret-file support, and structured logging. The repository contains no remote evaluation client or network lookup.
 
-### RE-008 — Multistart reducer and state gates
-Depends: RE-007.
-Deliver: exactly eight seed results per estimate, minimum valid starts, deterministic likelihood winner and reference tie tolerance, reference occupancy/covariance gates, model-local state canonicalization using reference signature rule; reorder all state-indexed arrays consistently. Persist seed diagnostics and invalid estimate reasons; no replacement with less-bad candidate.
-QA: 5/6/8 valid boundaries, near-tie and shuffled completion, winner fails occupancy, permutation invariance, signature ambiguity, normalization, reference gate parity.
-Done: winner and state IDs independent of task completion order; failed estimates not represented as successful results.
+### RE-002 — Bronze source snapshot — implemented; verify in full run
 
-### RE-009 — Causal inference and multihorizon forecasts
-Depends: RE-008.
-Deliver: forward-filter TRAIN, continue into held-out inference observation, emit alpha, confidence, entropy, transition matrix, state parameters and h=1,2,3,7,14,30 probability/feature forecasts; law of total covariance and inverse scaler transform. Validate dimensions and finite normalized probabilities; retain horizon semantics and timestamps.
-QA: analytic two-state/one-hot/identity/stationary examples plus K4/K5 fixtures; brute-force filter and reference parity; matrix powers, mixture covariance including between-state term, symmetric PSD, scale round-trip, future data perturbation invariant.
-Done: one complete validated PIT result per successful origin; never emit retrospective smoothed states or final refit.
+Deliver repeatable-read, read-only extraction from `macro_loader.macro_features` using `available_at_utc`, deterministic as-of row selection, immutable Parquet snapshot, and manifest/checksum. Reject a stale source for scheduled runs; make any historical override explicit.
 
-### RE-010 — Flat maximal CPU parallelism
-Depends: RE-009.
-Deliver: one bounded ProcessPoolExecutor, tasks (K, cutoff, seed), no nested pools, spawn-safe workers, read-only memmaps opened once per worker, bounded in-flight tasks, asynchronous reduction and dispatch, CPU budget min(requested, allocated), one BLAS/OpenMP/Polars thread per worker set before imports plus threadpoolctl. Avoid recomputing window scaler per seed where practical; parent owns writes; fail/retry semantics distinguish statistical invalidity from unexpected failures.
-QA: serial vs 2/4-worker identical statistical outputs within tolerance, shuffled result order, worker exception propagation, cancellation, no nested processes, memmap cleanup, benchmark CPU utilization/peak RSS/wall time on synthetic representative backfill; no hardcoded speedup claim.
-Done: both a single origin (8 seeds) and many origins use available CPU lanes; reproducibility maintained. Running K4/K5 concurrently requires dividing host CPU budget between processes.
+### RE-003 — Silver projection and expanding-window planner — implemented; verify in full run
 
-### RE-011 — Gold Parquet, durable checkpoints and resume
-Depends: RE-009, RE-010.
-Deliver: typed Gold records keyed by logical estimate ID including K, cutoff, selected tuple/policy, source prefix digest, statistical config/code version and cutoff semantics; separate computed_at and model content hash. Atomic write via same-filesystem temp + replace, manifest/checksum, single-writer lock, date partitions, all success/invalid/stale statuses and seed diagnostics; JSON only where nested schema demands it. Resume verified successes, retry explicit transient failures, never overwrite immutable conflicting output; snapshot changes outside prefix do not invalidate completed estimates.
-QA: schema/round-trip nested arrays and UTC, kill between temp/commit, checksum corruption, concurrent writers, duplicate no-op, changed eligible prefix invalidates/reversions, repeated backfill no refit, malformed result cannot commit.
-Done: crash-recoverable incremental Gold; independently inspectable with Polars; DB outage cannot lose computed results.
+Deliver K-specific fixed feature projection, complete-case matrices, coverage diagnostics, cutoff plan, and deterministic estimate IDs. No fill, feature selection, or held-out period.
 
-### RE-012 — Complete compute CLI and operational catch-up
-Depends: RE-011.
-Deliver: orchestrate evidence import -> source snapshot -> Silver -> plan -> pool -> Gold; default all missing closed Tuesday estimates, explicit backfill ranges, dry-run plan, structured summary of computed/skipped/invalid/errors, meaningful exit status, locks and staging cleanup; no sink access. Add operator docs and sample private config.
-QA: hermetic end-to-end K4/K5 synthetic historical backfill with differing tuples, rerun/resume, simulate crash and restart, future perturbation, weekly catch-up, missing evidence/source outage, instrumentation confirms exactly eight fit attempts per eligible new origin and no final fit.
-Done: requested compute commands run end-to-end on synthetic fixtures, and on real data when configured; no publish required.
+### RE-004 — HMM fit, filtering, and forecasts — implemented; verify in full run
 
-### RE-013 — PostgreSQL schema and separate idempotent publisher
-Depends: RE-011.
-Deliver: versioned migrations for database regime_engine / public.k4 and public.k5 (schema configurable), immutable estimate_id PK and indexes on as_of and feature policy; columns for available_at, computed_at, training bounds/counts, feature names/hash, source provenance, winning seed, likelihood, current probabilities, parameters, nested forecasts and diagnostics. Validate Gold manifests, COPY staging in transaction, insert-on-conflict with content equality check; rollback on conflict/corruption; no silent overwrite, no passwords in logs. Use distinct limited writer role; separate status/receipt for failures, no fake valid rows.
-QA: disposable PostgreSQL both tables, migrations twice, types/UTC/arrays/JSONB exact round-trip, replay idempotent, conflict rejected, rollback midway, connection loss/retry, separate K, source unaffected, unauthorized writes fail.
-Done: publish_regimes.py --k=N sends committed validated successes only; no estimation or MLflow call; Gold remains source of truth.
+Deliver separate K4/K5 fits using the pinned settings, deterministic multistart selection, forward-filtered state probabilities, latest regime, forecast arrays, and typed invalid/error outcomes. No evaluation or comparison pipeline.
 
-### RE-014 — Scheduler, runtime and observability
-Depends: RE-012, RE-013.
-Deliver: cron/systemd example in UTC after Tuesday cutoff; compute then publish only committed results, skip future dates, prevent overlapping runs; retries for DB outage without refit; log rotation, CPU/memory budget, alerts for stale source/invalid fits/no consensus/failed publication, last-success and backlog metrics, secrets files with restricted permissions. Document manual backfill and recovery, storage retention preserving referenced snapshots/evidence and immutable Gold.
-QA: simulated clock, missed schedule catch-up, overlapping run lock, exit-code routing, publisher failure retry, no repeated fit, safe retention dry-run, no secrets in generated config/logs.
-Done: deployable weekly process with manual replay and clear operational ownership; no live scheduling or DB migration until operator executes deployment.
+### RE-005 — Gold persistence and resume — implemented; verify in full run
 
-### RE-015 — Independent system QA and acceptance
-Depends: RE-001 through RE-014.
-Deliver: independent reference harness against pinned research implementation; synthetic release/revision/cutoff fixtures; full K4/K5 integration and performance report; operator acceptance checklist and explicit known limitations; fix any discovered defects within this PR or separate blocking corrective PRs, no waived scientific gates.
-QA:
-- Compare exact feature tuple evidence and historical ranking independently for K4/K5; cross-K global winner irrelevant.
-- Validate past-only evidence and source cutoff, train-only scaler, held-out inference and absence of final fit by instrumented call graph. Mutate future rows and future fold evidence, assert prior estimate identity and probabilities unchanged.
-- Numerical parity of reference fits, seeds/gates, state signature ordering, forward filter and all horizons; use declared tolerance and permutation-aware comparisons where required.
-- Serial/process parity, bounded CPU/RSS, interrupted compute and publish recovery, rerun idempotency, Gold/PG content equality.
-- Local full quality gates, test counts and artifact inventory; no production services in merge gate.
-Done: independent QA report with PASS/FAIL per criterion, no unresolved critical/high findings. Production readiness still requires real private feature evidence, validated source vintage semantics, correct DB settings and operator-approved smoke run. Do not claim production acceptance based only on synthetic tests.
+Deliver typed Gold Parquet/JSON/binary payloads, manifests/hashes, atomic commits, locking, idempotent resume, and retryable publication status. Enforce zero image artifacts.
 
-## 6. Dependency map and delivery order
+### RE-006 — PostgreSQL schema and publisher — implemented; compact schema rollout in progress
 
-```text
-001 -> 002 -> 003 -----+
-  +--> 004 -----------+--> 005 -> 006 -> 007 -> 008 -> 009 -> 010
-                                                   009 + 010 -> 011
-                                                                  +--> 012
-                                                                  +--> 013
-                                                       012 + 013 -> 014 -> 015
-```
+Deliver an admin-run migration for database `regime_engine`, schema `regime_engine`, tables `k4` and `k5`; transactionally publish validated Gold rows with idempotency and conflict rejection using `regime_writer`.
 
-Parallel implementation possible for RE-002/004 and RE-012/013 once prerequisites are merged. Statistical PRs remain intentionally small and sequential; no artificial splitting of implementation and its QA.
+### RE-007 — Tuesday backfill, logs, and operations — implemented; full backfill pending
 
-## 7. Production acceptance evidence (operator, private host)
+Deliver end-to-end orchestration in the single script, schedule configuration using the repository `.venv`, catch-up/retry behavior, and operator instructions. Debug logs go to `.logs`: retain 3 weeks, archive for 3 months, then delete. No model evaluation or image artifacts are generated.
 
-- Export actual per-K historical feature rankings and effective intervals; review support thresholds and approve the consensus policy before production use.
-- Pin source schema/version, research evaluation ID/commit, artifact manifests, source and destination settings, training origin and Tuesday cutoff.
-- Verify historical vintage availability with macro loader owner; otherwise explicitly label retrospective estimates.
-- Run short K4/K5 backfill, inspect Gold probabilities/forecasts and lineage; publish to a test destination first, then approved target.
-- Confirm no final refit, no cross-week state-ID semantics, repeatability, and no changes to historical records on ordinary catch-up.
-- Record measured runtime, peak RSS, CPU use, DB row counts and actual QA results. No invented production feature names, performance numbers or QA results.
+### RE-008 — State persistence diagnostics and cross-estimate matching — implemented; full population pending
+
+Add the versioned `state_persistence` object to each Gold model summary and the same PostgreSQL summary payload. Include expected dwell from each transition diagonal, argmax run survival with left/right censoring, bootstrap uncertainty conditional on the decoded sequence, calendar-time occupancy that excludes long gaps, completed-run lengths and elapsed seconds, and the current run as a lower bound. Expose `--compare-estimates CURRENT_ID REFERENCE_ID` as a read-only command over checksum-verified Gold summaries. Require matching K and ordered feature tuples; use Gaussian Bhattacharyya distances with a global assignment and explicit ambiguous/unmatched outputs. Keep one `record_type='summary'` row per estimate and create no state record rows.
+
+### RE-009 — Compact summary tables and Tuesday 17:00 schedule — in progress
+
+Drop the obsolete PostgreSQL columns `row_index` and `observation_ts`, key each active table by `estimate_id`, and retain only validated summary records. Export and verify the legacy state-row archive outside PostgreSQL before retiring its tables, so no PostgreSQL table retains state record types. Active Medallion Parquet artifacts have no `row_index` or `observation_ts` columns and all Gold manifests already contain only `summary` records; retain their timestamps and nested inference history because they are required for point-in-time filtering and persistence analysis. Backfill all Tuesdays from 2010-01-05 through the latest fully closed Tuesday, then enable two local `.venv` cron entries for Tuesday 17:00 Europe/Amsterdam, K4 and K5, each using `--cpus auto`.
+
+## 7. Acceptance
+
+- `compute_regimes.py --compute_day_of_week tue --cpus auto` produces Gold estimates and destination rows for every eligible Tuesday from 2010-01-05 through the latest fully closed Tuesday. All results are explicitly labelled retrospective because historical source vintages are unavailable.
+- Both K-specific ordered feature lists match the local snapshot and tuple hashes.
+- Every included observation satisfies the Tuesday cutoff. Current revised source values may be used for older observations; the persisted vintage label discloses this limitation.
+- HMM fitting uses the full expanding window with no OOS/holdout split; persisted outputs include fit likelihoods, filtered regimes, and forecasts.
+- Every newly written Gold and PostgreSQL estimate has exactly one top-level summary record; its nested inference and state-persistence arrays do not create separate state record types.
+- State persistence reports model-implied dwell, censor-aware decoded runs, calendar-time occupancy/duration, and conditional bootstrap intervals; the explicit matching command verifies both Gold inputs and performs no fit, database access, or writes.
+- The command creates no plot/image files, no candidate/model ranking, and no OOS evaluation metrics.
+- Repeating the same cutoff is idempotent. Gold survives PostgreSQL outage and publication retry does not refit.
+- Gold payload and PostgreSQL references pass hash/content checks; both table writes for a cutoff are atomic.
+- Two `.venv` cron entries are enabled for Tuesday at 17:00 Europe/Amsterdam, one for K4 and one for K5; the shared lock queues them instead of skipping the second job.
+- Both cron entries use the maximum CPU count available to the process, including its cgroup quota.
+- A clean deployment uses the local `.venv`, local feature snapshot, and protected database secret; the job needs no external evaluation/tracking service.
+
+## 8. Deployment evidence
+
+Before enabling the schedule, verify the `macro_reader` secret file and source freshness, run one cutoff in dry-run mode, inspect both Gold records, apply the migration to the single `regime_engine` database, publish using the `regime_writer` secret file, verify rows in `regime_engine.k4` and `regime_engine.k5`, then enable the configured weekday schedule. Record observed runtime, peak memory, row counts, and the accepted cutoff. Do not claim evaluation or OOS performance from this compute-only pipeline.

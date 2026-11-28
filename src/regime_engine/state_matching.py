@@ -1,0 +1,401 @@
+"""Compare Gaussian states across medallion model summaries."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from datetime import date, datetime
+from fractions import Fraction
+from typing import Any
+
+import numpy as np
+from scipy.linalg import solve_triangular
+from scipy.linalg.lapack import dpocon
+from scipy.optimize import linear_sum_assignment
+
+_DISTANCE_THRESHOLD = math.log(2.0)
+_PLAUSIBILITY_LOSS = 0.05
+_SYMMETRY_REL_TOL = 1e-10
+_RECIPROCAL_CONDITION_FLOOR = 1e-8
+
+
+def _covariance_average(first: np.ndarray, second: np.ndarray) -> np.ndarray:
+    # Add first to preserve subnormal values, but halve before adding where the sum overflows.
+    with np.errstate(over="ignore"):
+        total = first + second
+    return np.where(np.isinf(total), first / 2.0 + second / 2.0, total / 2.0)
+
+
+def _scale_exponents(variances: np.ndarray) -> np.ndarray:
+    # Scale each feature by a power of two to bring its variance near one.
+    return -(np.frexp(variances)[1] // 2)
+
+
+def _rescale_covariance(covariance: np.ndarray, exponents: np.ndarray) -> np.ndarray:
+    return np.ldexp(covariance, exponents[:, None] + exponents[None, :])
+
+
+def _native_logdet(cholesky: np.ndarray, exponents: np.ndarray) -> float:
+    return float(2.0 * (np.log(cholesky.diagonal()).sum() - exponents.sum() * math.log(2.0)))
+
+
+def _conditioned_cholesky(covariance: np.ndarray) -> np.ndarray | None:
+    """Use float arithmetic when the equilibrated covariance is well conditioned."""
+    try:
+        factor = np.linalg.cholesky(covariance)
+    except np.linalg.LinAlgError:
+        return None
+    reciprocal_condition, info = dpocon(factor, np.linalg.norm(covariance, 1), uplo="L")
+    if info == 0 and reciprocal_condition >= _RECIPROCAL_CONDITION_FLOOR:
+        return factor
+    return None
+
+
+def _exact_covariance(covariance: np.ndarray) -> list[list[Fraction]]:
+    return [[Fraction(float(value)) for value in row] for row in covariance]
+
+
+def _exact_ldl(covariance: list[list[Fraction]]) -> tuple[list[list[Fraction]], list[Fraction]]:
+    dimensions = len(covariance)
+    lower = [[Fraction(0) for _ in range(dimensions)] for _ in range(dimensions)]
+    pivots: list[Fraction] = []
+    for row in range(dimensions):
+        for column in range(row + 1):
+            correction = sum(lower[row][i] * lower[column][i] * pivots[i] for i in range(column))
+            residual = covariance[row][column] - correction
+            if row == column:
+                if residual <= 0:
+                    raise np.linalg.LinAlgError("Matrix is not positive definite")
+                pivots.append(residual)
+                lower[row][column] = Fraction(1)
+            else:
+                lower[row][column] = residual / pivots[column]
+    return lower, pivots
+
+
+def _exact_logdet(pivots: list[Fraction]) -> float:
+    return math.fsum(math.log(pivot.numerator) - math.log(pivot.denominator) for pivot in pivots)
+
+
+def _exact_average_terms(
+    covariance_a: np.ndarray, covariance_b: np.ndarray, mean_a: np.ndarray, mean_b: np.ndarray
+) -> tuple[float, float]:
+    # Keep both the covariance average and triangular solve exact. Converting
+    # the factor back to floats can corrupt small residuals by cancellation.
+    average = [
+        [(a + b) / 2 for a, b in zip(row_a, row_b, strict=True)]
+        for row_a, row_b in zip(
+            _exact_covariance(covariance_a), _exact_covariance(covariance_b), strict=True
+        )
+    ]
+    lower, pivots = _exact_ldl(average)
+    residuals: list[Fraction] = []
+    for i, (a, b) in enumerate(zip(mean_a, mean_b, strict=True)):
+        delta = Fraction(float(a)) - Fraction(float(b))
+        residuals.append(
+            delta - sum(lower[i][j] * residual for j, residual in enumerate(residuals))
+        )
+    quadratic = sum(residual**2 / pivot for residual, pivot in zip(residuals, pivots, strict=True))
+    try:
+        mean_term = float(quadratic / 8)
+    except OverflowError:
+        mean_term = math.inf
+    return mean_term, _exact_logdet(pivots)
+
+
+def _summary_arrays(
+    summary: Mapping[str, Any], label: str
+) -> tuple[int, tuple[str, ...], np.ndarray, np.ndarray, list[float]]:
+    try:
+        k_value = summary["k"]
+        feature_names_value = summary["feature_names"]
+        means_value = summary["state_means_native"]
+        covariances_value = summary["state_covariances_native"]
+    except (KeyError, TypeError) as exc:
+        raise ValueError(f"{label} summary is missing required model parameters") from exc
+
+    if isinstance(k_value, bool) or not isinstance(k_value, (int, np.integer)) or k_value <= 0:
+        raise ValueError(f"{label} summary k must be a positive integer")
+    k = int(k_value)
+    if isinstance(feature_names_value, (str, bytes)) or not isinstance(
+        feature_names_value, Sequence
+    ):
+        raise ValueError(f"{label} feature_names must be an ordered sequence")
+    feature_names = tuple(feature_names_value)
+    if not feature_names or any(not isinstance(name, str) or not name for name in feature_names):
+        raise ValueError(f"{label} feature_names must contain non-empty strings")
+
+    try:
+        means = np.asarray(means_value, dtype=np.float64)
+        covariances = np.asarray(covariances_value, dtype=np.float64)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{label} native parameters must be numeric arrays") from exc
+
+    dimensions = len(feature_names)
+    if means.shape != (k, dimensions):
+        raise ValueError(f"{label} state_means_native must have shape {(k, dimensions)}")
+    if covariances.shape != (k, dimensions, dimensions):
+        raise ValueError(
+            f"{label} state_covariances_native must have shape {(k, dimensions, dimensions)}"
+        )
+    if not np.isfinite(means).all() or not np.isfinite(covariances).all():
+        raise ValueError(f"{label} native means and covariances must be finite")
+
+    symmetric_covariances = np.empty_like(covariances)
+    logdets: list[float] = []
+    for state_id, covariance in enumerate(covariances):
+        pair_scales = np.maximum(np.abs(covariance), np.abs(covariance.T))
+        normalized_asymmetry = np.zeros_like(covariance)
+        nonzero_pairs = pair_scales > 0.0
+        normalized_asymmetry[nonzero_pairs] = np.abs(
+            covariance[nonzero_pairs] / pair_scales[nonzero_pairs]
+            - covariance.T[nonzero_pairs] / pair_scales[nonzero_pairs]
+        )
+        if np.any(normalized_asymmetry > _SYMMETRY_REL_TOL):
+            raise ValueError(f"{label} covariance for state {state_id} is materially asymmetric")
+        symmetric_covariance = _covariance_average(covariance, covariance.T)
+        variances = symmetric_covariance.diagonal()
+        error = f"{label} covariance for state {state_id} is not positive definite"
+        if (variances <= 0.0).any():
+            raise ValueError(error)
+        exponents = _scale_exponents(variances)
+        with np.errstate(over="ignore"):
+            scaled_covariance = _rescale_covariance(symmetric_covariance, exponents)
+        if not np.isfinite(scaled_covariance).all():
+            raise ValueError(error)
+        cholesky = _conditioned_cholesky(scaled_covariance)
+        if cholesky is None:
+            try:
+                _, pivots = _exact_ldl(_exact_covariance(symmetric_covariance))
+            except np.linalg.LinAlgError as exc:
+                raise ValueError(error) from exc
+            logdets.append(_exact_logdet(pivots))
+        else:
+            logdets.append(_native_logdet(cholesky, exponents))
+        symmetric_covariances[state_id] = symmetric_covariance
+    return k, feature_names, means, symmetric_covariances, logdets
+
+
+def _bhattacharyya_distance(
+    mean_a: np.ndarray,
+    covariance_a: np.ndarray,
+    logdet_a: float,
+    mean_b: np.ndarray,
+    covariance_b: np.ndarray,
+    logdet_b: float,
+) -> float:
+    exponents = _scale_exponents(np.maximum(covariance_a.diagonal(), covariance_b.diagonal()))
+    # Average in common scaled coordinates, where tiny positive variances retain precision.
+    average = (
+        _rescale_covariance(covariance_a, exponents) + _rescale_covariance(covariance_b, exponents)
+    ) / 2
+    cholesky_average = _conditioned_cholesky(average)
+    if cholesky_average is None:
+        mean_term, average_logdet = _exact_average_terms(covariance_a, covariance_b, mean_a, mean_b)
+        return max(0.0, mean_term + 0.5 * (average_logdet - 0.5 * (logdet_a + logdet_b)))
+
+    with np.errstate(over="ignore"):
+        difference = mean_a - mean_b
+        delta = np.ldexp(difference, exponents)
+        overflow = np.isinf(difference)
+        delta[overflow] = np.ldexp(mean_a[overflow], exponents[overflow]) - np.ldexp(
+            mean_b[overflow], exponents[overflow]
+        )
+    if not np.isfinite(delta).all():
+        return math.inf
+    whitened_delta = solve_triangular(cholesky_average, delta, lower=True, check_finite=False)
+    if not np.isfinite(whitened_delta).all():
+        return math.inf
+    with np.errstate(over="ignore"):
+        mean_term = float((whitened_delta / 8.0) @ whitened_delta)
+    logdet_term = 0.5 * (_native_logdet(cholesky_average, exponents) - 0.5 * (logdet_a + logdet_b))
+    distance = mean_term + logdet_term
+    if math.isnan(distance):
+        raise ValueError("Gaussian distance could not be computed from the supplied covariances")
+    # Roundoff can produce a tiny negative value for identical distributions.
+    return max(0.0, distance)
+
+
+def _maximum_gain(
+    gains: np.ndarray,
+    current_ids: Sequence[int],
+    reference_ids: Sequence[int],
+) -> float:
+    """Return optimal eligible-edge gain with an unmatched dummy per current row."""
+    if not current_ids:
+        return 0.0
+    n_current = len(current_ids)
+    n_reference = len(reference_ids)
+    selected_gains = gains[np.ix_(current_ids, reference_ids)]
+    assignment_gains = np.full((n_current, n_reference + n_current), -np.inf, dtype=np.float64)
+    if n_reference:
+        assignment_gains[:, :n_reference] = np.where(selected_gains > 0.0, selected_gains, -np.inf)
+    assignment_gains[:, n_reference:] = 0.0
+    rows, columns = linear_sum_assignment(assignment_gains, maximize=True)
+    return float(assignment_gains[rows, columns].sum())
+
+
+def _json_safe(value: Any, label: str) -> Any:
+    """Convert common metadata values to JSON types or reject unsupported values."""
+    if isinstance(value, np.generic):
+        value = value.item()
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"{label} metadata must be finite")
+        return value
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, Mapping):
+        if any(not isinstance(key, str) for key in value):
+            raise ValueError(f"{label} metadata keys must be strings")
+        return {key: _json_safe(item, label) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item, label) for item in value]
+    raise ValueError(f"{label} metadata must contain JSON-compatible values")
+
+
+def compare_summaries(current: dict[str, Any], reference: dict[str, Any]) -> dict[str, Any]:
+    """Compare two medallion summaries and infer plausible one-to-one state matches.
+
+    State IDs are zero-based array indices local to the two estimates. Each
+    current state lists a candidate for every reference state in index order.
+    A distance beyond the floating-point range is serialized as null.
+    """
+    if not isinstance(current, Mapping) or not isinstance(reference, Mapping):
+        raise ValueError("current and reference must be model summary mappings")
+    (
+        current_k,
+        current_features,
+        current_means,
+        current_covariances,
+        current_logdets,
+    ) = _summary_arrays(current, "current")
+    (
+        reference_k,
+        reference_features,
+        reference_means,
+        reference_covariances,
+        reference_logdets,
+    ) = _summary_arrays(reference, "reference")
+    if current_k != reference_k:
+        raise ValueError("current and reference summaries have different k values")
+    if current_features != reference_features:
+        raise ValueError("current and reference summaries have different ordered feature_names")
+    if (
+        "feature_tuple_sha256" in current
+        and "feature_tuple_sha256" in reference
+        and current["feature_tuple_sha256"] != reference["feature_tuple_sha256"]
+    ):
+        raise ValueError("current and reference summaries have different feature_tuple_sha256")
+
+    distances = np.full((current_k, reference_k), np.inf, dtype=np.float64)
+    gains = np.zeros((current_k, reference_k), dtype=np.float64)
+    for current_id in range(current_k):
+        for reference_id in range(reference_k):
+            distance = _bhattacharyya_distance(
+                current_means[current_id],
+                current_covariances[current_id],
+                current_logdets[current_id],
+                reference_means[reference_id],
+                reference_covariances[reference_id],
+                reference_logdets[reference_id],
+            )
+            distances[current_id, reference_id] = distance
+            if distance < _DISTANCE_THRESHOLD:
+                gains[current_id, reference_id] = _DISTANCE_THRESHOLD - distance
+
+    all_current = list(range(current_k))
+    all_reference = list(range(reference_k))
+    optimum_gain = _maximum_gain(gains, all_current, all_reference)
+    # Allow one rounding unit from computing gains at the inclusive boundary.
+    gain_roundoff = math.ulp(max(optimum_gain, _DISTANCE_THRESHOLD))
+    minimum_plausible_gain = optimum_gain - _PLAUSIBILITY_LOSS - gain_roundoff
+
+    plausible_edges: list[list[bool]] = [[False] * reference_k for _ in range(current_k)]
+    unmatched_plausible: list[bool] = [False] * current_k
+    for current_id in all_current:
+        remaining_current = [item for item in all_current if item != current_id]
+        forced_unmatched_gain = _maximum_gain(gains, remaining_current, all_reference)
+        unmatched_plausible[current_id] = forced_unmatched_gain >= minimum_plausible_gain
+        for reference_id in all_reference:
+            forced_gain = gains[current_id, reference_id]
+            if forced_gain <= 0.0:
+                continue
+            remaining_reference = [item for item in all_reference if item != reference_id]
+            constrained_gain = forced_gain + _maximum_gain(
+                gains, remaining_current, remaining_reference
+            )
+            plausible_edges[current_id][reference_id] = bool(
+                constrained_gain >= minimum_plausible_gain
+            )
+
+    states: list[dict[str, Any]] = []
+    definitive_reference_ids: set[int] = set()
+    for current_id in all_current:
+        plausible_reference_ids = [
+            reference_id
+            for reference_id in all_reference
+            if plausible_edges[current_id][reference_id]
+        ]
+        if len(plausible_reference_ids) == 1 and not unmatched_plausible[current_id]:
+            status = "matched"
+            matched_reference_id: int | None = plausible_reference_ids[0]
+            definitive_reference_ids.add(matched_reference_id)
+        elif not plausible_reference_ids and unmatched_plausible[current_id]:
+            status = "unmatched"
+            matched_reference_id = None
+        else:
+            status = "ambiguous"
+            matched_reference_id = None
+
+        candidates = []
+        for reference_id, distance in enumerate(distances[current_id].tolist()):
+            candidates.append(
+                {
+                    "reference_local_state_id": reference_id,
+                    "distance": distance if math.isfinite(distance) else None,
+                    "eligible": distance < _DISTANCE_THRESHOLD,
+                    "plausible": plausible_edges[current_id][reference_id],
+                }
+            )
+        state: dict[str, Any] = {
+            "current_local_state_id": current_id,
+            "status": status,
+            "candidates": candidates,
+            "unmatched_plausible": unmatched_plausible[current_id],
+        }
+        if matched_reference_id is not None:
+            state["reference_local_state_id"] = matched_reference_id
+        states.append(state)
+
+    result: dict[str, Any] = {
+        "schema_version": "regime-state-matching.v1",
+        "current_estimate_id": _json_safe(current.get("estimate_id"), "current"),
+        "current_as_of_date": _json_safe(current.get("as_of_date"), "current"),
+        "reference_estimate_id": _json_safe(reference.get("estimate_id"), "reference"),
+        "reference_as_of_date": _json_safe(reference.get("as_of_date"), "reference"),
+        "k": current_k,
+        "feature_names": list(current_features),
+        "method": "native_gaussian_bhattacharyya_global_assignment",
+        "thresholds": {
+            "eligible_distance_exclusive": _DISTANCE_THRESHOLD,
+            "plausibility_loss_inclusive": _PLAUSIBILITY_LOSS,
+        },
+        "current_states": states,
+        "unassigned_reference_local_state_ids": [
+            reference_id
+            for reference_id in all_reference
+            if reference_id not in definitive_reference_ids
+        ],
+        "unassigned_reference_note": (
+            "Reference states without a definitive match are listed; ambiguous candidates "
+            "can be among them."
+        ),
+    }
+    if "gold_estimate_manifest_sha256" in reference:
+        result["reference_gold_estimate_manifest_sha256"] = _json_safe(
+            reference["gold_estimate_manifest_sha256"], "reference"
+        )
+    return result
