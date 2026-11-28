@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import time
+import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -159,6 +160,23 @@ def _mark_active_snapshot_pass_complete(
             snapshot_end,
         )
         return
+    if pointer.get("generation_status") == "started":
+        expected_owner = str(selected_k) if selected_k is not None else "4+5"
+        if pointer.get("generation_owner") != expected_owner:
+            logger.warning(
+                "active_source_snapshot_generation_owner_changed snapshot_run_id=%s",
+                snapshot_run_id,
+            )
+            return
+        if (
+            pointer.get("generation_start_date") != start_date.isoformat()
+            or pointer.get("generation_end_date") != end_date.isoformat()
+        ):
+            logger.warning(
+                "active_source_snapshot_generation_range_changed snapshot_run_id=%s",
+                snapshot_run_id,
+            )
+            return
     completed = {int(k) for k in pointer.get("completed_ks", [])}
     completed.update((4, 5) if selected_k is None else (selected_k,))
     if completed.issuperset({4, 5}):
@@ -166,12 +184,36 @@ def _mark_active_snapshot_pass_complete(
         logger.info("active_source_snapshot_cleared snapshot_run_id=%s", snapshot_run_id)
         return
     pointer["completed_ks"] = sorted(completed)
+    pointer["generation_status"] = "completed"
     _write_active_snapshot(pointer_path, pointer)
     logger.info(
         "active_source_snapshot_pass_complete snapshot_run_id=%s completed_ks=%s",
         snapshot_run_id,
         sorted(completed),
     )
+
+
+def _mark_active_snapshot_pass_failed(
+    settings: Settings,
+    snapshot_run_id: str,
+    selected_k: int | None,
+    logger: logging.Logger,
+) -> None:
+    pointer_path = _active_snapshot_path(settings)
+    if not pointer_path.is_file():
+        return
+    pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
+    if pointer.get("snapshot_run_id") != snapshot_run_id:
+        return
+    owner = str(selected_k) if selected_k is not None else "4+5"
+    if pointer.get("generation_owner") == owner:
+        pointer["generation_status"] = "failed"
+        _write_active_snapshot(pointer_path, pointer)
+        logger.warning(
+            "active_source_snapshot_pass_failed snapshot_run_id=%s generation=%s",
+            snapshot_run_id,
+            pointer.get("computation_generation"),
+        )
 
 
 def _load_or_create_backfill_snapshot(
@@ -257,21 +299,21 @@ def _estimate_id(
     code_sha256: str,
     model_config_sha256: str,
     runtime_versions: dict[str, str],
+    computation_generation: str | None = None,
 ) -> str:
-    return hashlib.sha256(
-        canonical_json(
-            {
-                "k": k,
-                "as_of_date": as_of_date.isoformat(),
-                "source_sha256": source_sha256,
-                "feature_tuple_sha256": feature_tuple_sha256,
-                "policy_sha256": policy_sha256,
-                "code_sha256": code_sha256,
-                "model_config_sha256": model_config_sha256,
-                "runtime_versions": runtime_versions,
-            }
-        )
-    ).hexdigest()
+    identity = {
+        "k": k,
+        "as_of_date": as_of_date.isoformat(),
+        "source_sha256": source_sha256,
+        "feature_tuple_sha256": feature_tuple_sha256,
+        "policy_sha256": policy_sha256,
+        "code_sha256": code_sha256,
+        "model_config_sha256": model_config_sha256,
+        "runtime_versions": runtime_versions,
+    }
+    if computation_generation is not None:
+        identity["computation_generation"] = computation_generation
+    return hashlib.sha256(canonical_json(identity)).hexdigest()
 
 
 def _estimate_ids_for_date(
@@ -282,6 +324,7 @@ def _estimate_ids_for_date(
     code_sha: str,
     config_sha: str,
     runtime_versions: dict[str, str],
+    computation_generation: str | None = None,
 ) -> dict[int, str]:
     return {
         k: _estimate_id(
@@ -293,6 +336,7 @@ def _estimate_ids_for_date(
             code_sha,
             config_sha,
             runtime_versions,
+            computation_generation,
         )
         for k in selected_ks
     }
@@ -355,6 +399,8 @@ def _run_one_date(
     published_estimate_ids: set[str] | None = None,
     bronze_snapshot_run_id: str | None = None,
     bronze_source_sha256: str | None = None,
+    force_refit: bool = False,
+    computation_generation: str | None = None,
 ) -> dict[str, Any]:
     cutoff = exclusive_cutoff(as_of_date)
     snapshot = snapshot_as_of(raw_source, cutoff)
@@ -375,6 +421,7 @@ def _run_one_date(
                 "model_config_sha256": config_sha,
                 "runtime_versions": runtime_versions,
                 "required_ks": required_ks,
+                "computation_generation": computation_generation,
             }
         )
     ).hexdigest()
@@ -403,6 +450,7 @@ def _run_one_date(
         "scipy_version": scipy.__version__,
         "hmmlearn_version": hmmlearn.__version__,
         "runtime_versions": runtime_versions,
+        "computation_generation": computation_generation,
     }
     estimate_ids = _estimate_ids_for_date(
         as_of_date,
@@ -412,6 +460,7 @@ def _run_one_date(
         code_sha,
         config_sha,
         runtime_versions,
+        computation_generation,
     )
     lineage.update(
         {
@@ -445,6 +494,7 @@ def _run_one_date(
                 "source_sha256": run_source_sha,
                 "code_sha256": code_sha,
                 "model_config_sha256": config_sha,
+                "computation_generation": computation_generation,
             }
             cached = load_existing_estimate(settings.medallion_dir, estimate_ids[k], identity)
             if cached is None:
@@ -555,10 +605,11 @@ def _run_one_date(
                 "source_sha256": run_source_sha,
                 "code_sha256": code_sha,
                 "model_config_sha256": config_sha,
+                "computation_generation": computation_generation,
             }
             cached = (
                 None
-                if dry_run
+                if dry_run or force_refit
                 else load_existing_estimate(settings.medallion_dir, estimate_ids[k], identity)
             )
             if cached:
@@ -649,6 +700,7 @@ def _run_one_date(
                 "source_sha256": run_source_sha,
                 "code_sha256": code_sha,
                 "model_config_sha256": config_sha,
+                "computation_generation": computation_generation,
             }
             try:
                 cached = load_existing_estimate(settings.medallion_dir, estimate_ids[k], identity)
@@ -707,6 +759,7 @@ def _run_one_date(
                     "source_sha256": run_source_sha,
                     "code_sha256": code_sha,
                     "model_config_sha256": config_sha,
+                    "computation_generation": computation_generation,
                 }
                 verified = load_existing_estimate(settings.medallion_dir, estimate_ids[k], identity)
                 if verified is None:
@@ -782,6 +835,7 @@ def _run_one_date(
         "already_published": False,
         "dry_run": dry_run,
         "cache_hits": cache_hits,
+        "computation_generation": computation_generation,
     }
 
 
@@ -821,19 +875,6 @@ def _run_compute_locked(
     versions = _runtime_versions()
     model_config = _effective_model_configuration(settings)
     published_ids: set[str] = set()
-    if not dry_run:
-        point_in_time = snapshot_as_of(source, latest_cutoff)
-        shared_source_hash = _source_sha256(point_in_time)
-        estimate_ids = _estimate_ids_for_date(
-            as_of_date,
-            {4: shared_source_hash, 5: shared_source_hash},
-            (4, 5),
-            policy,
-            code_sha,
-            content_sha256(model_config),
-            versions,
-        )
-        published_ids = _find_published_estimates(settings, set(estimate_ids.values()), logger)
     return _run_one_date(
         settings,
         source,
@@ -878,29 +919,6 @@ def compare_estimates(
             raise FileNotFoundError(f"Verified Gold estimate is missing: {estimate_id}")
         loaded[estimate_id] = estimate[0]
     return compare_summaries(loaded[current_estimate_id], loaded[reference_estimate_id])
-
-
-def _find_published_estimates(
-    settings: Settings,
-    estimate_ids: set[str],
-    logger: logging.Logger,
-) -> set[str]:
-    from .publisher import find_published_estimate_ids
-
-    try:
-        published = find_published_estimate_ids(
-            settings.destination,
-            settings.destination_schema,
-            (4, 5),
-            sorted(estimate_ids),
-        )
-    except Exception as exc:
-        logger.exception("database_estimate_lookup_failed; preserving Gold and refusing to fit")
-        raise RuntimeError(
-            "Could not verify existing PostgreSQL estimates; no Gold cleanup or refit was attempted"
-        ) from exc
-    logger.info("database_existing_estimates count=%d", len(published))
-    return published
 
 
 def run_compute(
@@ -1031,6 +1049,7 @@ def _run_tuesday_backfill_locked(
     dry_run: bool = False,
     allow_stale_source: bool = False,
     logger: logging.Logger | None = None,
+    last_only: bool = False,
 ) -> dict[str, Any]:
     started = time.perf_counter()
     """Run weekly Tuesday point-in-time estimates in chronological order."""
@@ -1041,6 +1060,32 @@ def _run_tuesday_backfill_locked(
     validate_closed_tuesday(end_date)
     if start_date > end_date:
         raise ValueError("Backfill start date must not follow end date")
+    if last_only and start_date != end_date:
+        raise ValueError("Last-only mode requires a single latest cutoff")
+    if last_only and not dry_run:
+        from .publisher import has_verified_published_pair
+
+        if has_verified_published_pair(
+            settings.destination,
+            settings.destination_schema,
+            end_date,
+            settings.medallion_dir,
+        ):
+            logger.info("last_only_cutoff_already_published_and_verified as_of_date=%s", end_date)
+            return {
+                "start_date": start_date.isoformat(),
+                "end_date": end_date.isoformat(),
+                "requested_end_date": end_date.isoformat(),
+                "computation_generation": None,
+                "weekly_cutoffs": 1,
+                "newly_published_cutoffs": 0,
+                "pending_partner_cutoffs": 0,
+                "already_published_cutoffs": 1,
+                "failed_cutoffs": 0,
+                "cache_hits": 0,
+                "failures": [],
+                "skipped": True,
+            }
     policy = load_feature_policy(settings.policy_path)
     required_ks = (4, 5)
     features = tuple(
@@ -1062,31 +1107,59 @@ def _run_tuesday_backfill_locked(
     code_sha = _code_sha256()
     versions = _runtime_versions()
     config = _effective_model_configuration(settings)
-    config_sha = content_sha256(config)
+    computation_generation = None
+    if not last_only:
+        computation_generation = uuid.uuid4().hex
+        if not dry_run and bronze_snapshot_run_id:
+            pointer_path = _active_snapshot_path(settings)
+            if pointer_path.is_file():
+                pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
+                if pointer.get("snapshot_run_id") == bronze_snapshot_run_id:
+                    completed_ks = {int(k) for k in pointer.get("completed_ks", [])}
+                    range_matches = (
+                        pointer.get("generation_start_date") == start_date.isoformat()
+                        and pointer.get("generation_end_date") == end_date.isoformat()
+                    )
+                    safe_complement = (
+                        selected_k is not None
+                        and pointer.get("generation_status") == "completed"
+                        and pointer.get("generation_owner") in {"4", "5"}
+                        and int(pointer["generation_owner"]) != selected_k
+                        and int(pointer["generation_owner"]) in completed_ks
+                        and selected_k not in completed_ks
+                        and range_matches
+                        and bool(pointer.get("computation_generation"))
+                    )
+                    resume_interrupted_pass = (
+                        pointer.get("generation_status") in {"started", "failed"}
+                        and pointer.get("generation_owner")
+                        == (str(selected_k) if selected_k is not None else "4+5")
+                        and range_matches
+                        and bool(pointer.get("computation_generation"))
+                        and (selected_k is None or selected_k not in completed_ks)
+                    )
+                    if safe_complement or resume_interrupted_pass:
+                        computation_generation = pointer["computation_generation"]
+                    else:
+                        pointer["completed_ks"] = []
+                    pointer["computation_generation"] = computation_generation
+                    pointer["generation_owner"] = (
+                        str(selected_k) if selected_k is not None else "4+5"
+                    )
+                    pointer["generation_start_date"] = start_date.isoformat()
+                    pointer["generation_end_date"] = end_date.isoformat()
+                    pointer["generation_status"] = "started"
+                    _write_active_snapshot(pointer_path, pointer)
     published_ids: set[str] = set()
-    expected_ids: set[str] = set()
     planning_failures: dict[date, str] = {}
     for cutoff_date in dates:
         try:
             point_in_time = snapshot_as_of(raw_source, exclusive_cutoff(cutoff_date))
-            shared_source_hash = _source_sha256(point_in_time)
-            point_source_sha_by_k = {k: shared_source_hash for k in required_ks}
-            expected_ids.update(
-                _estimate_ids_for_date(
-                    cutoff_date,
-                    point_source_sha_by_k,
-                    required_ks,
-                    policy,
-                    code_sha,
-                    config_sha,
-                    versions,
-                ).values()
-            )
+            if point_in_time.long.empty:
+                raise ValueError("No source observations are available at this cutoff")
         except Exception as exc:
             planning_failures[cutoff_date] = f"{type(exc).__name__}: {exc}"
             logger.exception("backfill_planning_failed as_of_date=%s", cutoff_date)
-    if not dry_run:
-        published_ids = _find_published_estimates(settings, expected_ids, logger)
     results: list[dict[str, Any]] = []
     for index, as_of_date in enumerate(dates, start=1):
         logger.info(
@@ -1121,6 +1194,11 @@ def _run_tuesday_backfill_locked(
                 published_ids,
                 bronze_snapshot_run_id,
                 bronze_source_sha256,
+                # Full runs have a unique generation in their estimate IDs. A
+                # restart of that generation must reuse any verified immutable
+                # Gold cutoffs already completed before the interruption.
+                force_refit=False,
+                computation_generation=computation_generation,
             )
         except Exception as exc:
             logger.exception("backfill_cutoff_failed as_of_date=%s", as_of_date)
@@ -1146,6 +1224,7 @@ def _run_tuesday_backfill_locked(
         "requested_end_date": requested_end_date.isoformat(),
         "bronze_snapshot_run_id": bronze_snapshot_run_id,
         "bronze_source_sha256": bronze_source_sha256,
+        "computation_generation": computation_generation,
         "weekly_cutoffs": len(dates),
         "newly_published_cutoffs": sum(
             result["published"] and not result.get("already_published", False) for result in results
@@ -1172,14 +1251,17 @@ def _run_tuesday_backfill_locked(
         response["runtime_seconds"],
     )
     if not dry_run and bronze_snapshot_run_id:
-        _mark_active_snapshot_pass_complete(
-            settings,
-            bronze_snapshot_run_id,
-            start_date,
-            end_date,
-            selected_k,
-            logger,
-        )
+        if response["failed_cutoffs"] == 0:
+            _mark_active_snapshot_pass_complete(
+                settings,
+                bronze_snapshot_run_id,
+                start_date,
+                end_date,
+                selected_k,
+                logger,
+            )
+        else:
+            _mark_active_snapshot_pass_failed(settings, bronze_snapshot_run_id, selected_k, logger)
     return response
 
 
@@ -1192,6 +1274,7 @@ def run_tuesday_backfill(
     dry_run: bool = False,
     allow_stale_source: bool = False,
     logger: logging.Logger | None = None,
+    last_only: bool = False,
 ) -> dict[str, Any]:
     logger = logger or logging.getLogger("regime_engine")
     with compute_lock(settings.medallion_dir):
@@ -1204,4 +1287,5 @@ def run_tuesday_backfill(
             dry_run,
             allow_stale_source,
             logger,
+            last_only,
         )

@@ -12,7 +12,7 @@ REVOKE ALL PRIVILEGES ON TABLE regime_engine.k4, regime_engine.k5
     FROM regime_writer;
 
 GRANT USAGE ON SCHEMA regime_engine TO regime_writer;
-GRANT SELECT, INSERT ON TABLE regime_engine.k4, regime_engine.k5
+GRANT SELECT, INSERT, UPDATE ON TABLE regime_engine.k4, regime_engine.k5
     TO regime_writer;
 
 -- This dedicated runtime role publishes rows; an inherited read-only default

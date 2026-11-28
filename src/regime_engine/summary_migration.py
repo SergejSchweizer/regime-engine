@@ -15,7 +15,7 @@ from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -40,6 +40,31 @@ from .publisher import make_records
 
 _IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]*$")
 PairIds = tuple[str, str]
+_EXPECTED_UTC_MIDNIGHT_CHECK = (
+    "CHECK ((as_of_date = (date_trunc('day'::text, "
+    "(as_of_date AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text)))"
+)
+_EXPECTED_SUMMARY_INTEGRITY_CHECK = (
+    "CHECK (((NOT (payload ?| ARRAY['estimate_id'::text, 'estimate_ids'::text, "
+    "'record_sha256'::text, "
+    "'record_type'::text])) AND COALESCE(((payload ->> 'observations'::text) ~ "
+    "'^[1-9][0-9]*$'::text), false) AND CASE WHEN ((jsonb_typeof((payload #> "
+    "'{inference,observations}'::text[])) = 'array'::text) AND (COALESCE((payload ->> "
+    "'observations'::text), ''::text) ~ '^[1-9][0-9]*$'::text)) THEN "
+    "(jsonb_array_length((payload #> '{inference,observations}'::text[])) = "
+    "((payload ->> 'observations'::text))::integer) ELSE false END AND COALESCE(((payload #>> "
+    "'{inference,sha256}'::text[]) ~ '^[0-9a-f]{64}$'::text), false) AND (NOT "
+    "((payload ->> 'inference_sha256'::text) IS DISTINCT FROM "
+    "(payload #>> '{inference,sha256}'::text[])))))"
+)
+
+
+def _normalize_pg_definition(definition: str) -> str:
+    return " ".join(definition.split())
+
+
+def _sql_literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
 
 
 @dataclass(frozen=True)
@@ -57,7 +82,7 @@ class PublishedRow:
     as_of_date: date
     record_type: str
     observation_ts: datetime | None
-    record_sha256: str
+    record_sha256: str | None
     payload: str
     published_at: datetime
 
@@ -76,6 +101,7 @@ class DatabaseSnapshot:
     session: PreflightSession | None = None
     compact_schema: bool = False
     archive_schema_exists: bool = False
+    date_keyed_schema: bool = False
 
 
 StagedRows = dict[int, dict[str, tuple[dict[str, Any], str, datetime]]]
@@ -217,6 +243,9 @@ def _connect_database(settings: DatabaseSettings) -> psycopg.Connection:
         "sslmode": "disable",
         "connect_timeout": 10,
         "application_name": "regime-engine-summary-migration-preflight",
+        # Startup options scope this override to the migration connection only.
+        # Do not change role or server defaults for this long-running read.
+        "options": "-c statement_timeout=0",
     }
     return psycopg.connect(**conninfo, autocommit=False)
 
@@ -334,6 +363,20 @@ _ROW_DIGEST_SQL = "encode(sha256(convert_to(to_jsonb(p)::text,'UTF8')),'hex')"
 _ROW_ORDER_SQL = 'estimate_id COLLATE "C",row_index'
 
 
+@contextmanager
+def _stream_database_rows(
+    connection: psycopg.Connection, query: sql.Composable, name: str
+) -> Iterator[Any]:
+    """Stream large JSONB summaries from the repeatable-read snapshot in batches."""
+    cursor = connection.cursor(name=name)
+    cursor.itersize = 64
+    try:
+        cursor.execute(query)
+        yield cursor
+    finally:
+        cursor.close()
+
+
 def _read_database_rows(
     connection: psycopg.Connection,
     schema: str,
@@ -360,6 +403,7 @@ def _read_database_rows(
     rows: dict[int, list[PublishedRow]] = {}
     digests = {}
     table_layouts: set[bool] = set()
+    date_keyed_layouts: set[bool] = set()
     for k in (4, 5):
         table_name = f"{schema}.k{k}"
         columns = connection.execute(
@@ -369,6 +413,117 @@ def _read_database_rows(
             (table_name,),
         ).fetchall()
         column_names = [row[0] for row in columns]
+        date_keyed = column_names == ["as_of_date", "payload", "published_at"]
+        if date_keyed:
+            date_keyed_layouts.add(True)
+            types = connection.execute(
+                "SELECT attname::text, atttypid::regtype::text, attnotnull "
+                "FROM pg_attribute WHERE attrelid=%s::regclass AND attnum>0 AND NOT attisdropped "
+                "ORDER BY attnum",
+                (table_name,),
+            ).fetchall()
+            if types != [
+                ("as_of_date", "timestamp with time zone", True),
+                ("payload", "jsonb", True),
+                ("published_at", "timestamp with time zone", True),
+            ]:
+                raise RuntimeError(f"PostgreSQL K={k} has unexpected date-keyed column types")
+            keys = connection.execute(
+                "SELECT array_agg(a.attname::text ORDER BY u.ordinality), c.condeferrable "
+                "FROM pg_constraint c CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY "
+                "u(attnum,ordinality) JOIN pg_attribute a ON a.attrelid=c.conrelid "
+                "AND a.attnum=u.attnum WHERE c.conrelid=%s::regclass AND c.contype='p' "
+                "GROUP BY c.condeferrable",
+                (table_name,),
+            ).fetchall()
+            if keys != [(["as_of_date"], False)]:
+                raise RuntimeError(f"PostgreSQL K={k} must use as_of_date as its primary key")
+            index_rows = connection.execute(
+                "SELECT indexname::text,indexdef::text FROM pg_indexes "
+                "WHERE schemaname=%s AND tablename=%s ORDER BY indexname",
+                (schema, f"k{k}"),
+            ).fetchall()
+            if index_rows != [
+                (
+                    f"k{k}_pkey",
+                    f"CREATE UNIQUE INDEX k{k}_pkey ON {schema}.k{k} USING btree (as_of_date)",
+                )
+            ]:
+                raise RuntimeError(f"PostgreSQL K={k} has unexpected date-keyed indexes")
+            constraints = connection.execute(
+                "SELECT conname::text FROM pg_constraint WHERE conrelid=%s::regclass "
+                "ORDER BY conname",
+                (table_name,),
+            ).fetchall()
+            if constraints != [
+                (f"k{k}_pkey",),
+                (f"k{k}_summary_integrity",),
+                (f"k{k}_utc_midnight",),
+            ]:
+                raise RuntimeError(f"PostgreSQL K={k} has unexpected date-keyed constraints")
+            check_constraints = connection.execute(
+                "SELECT conname::text,pg_get_constraintdef(oid,false),convalidated "
+                "FROM pg_constraint WHERE conrelid=%s::regclass AND contype='c' "
+                "ORDER BY conname",
+                (table_name,),
+            ).fetchall()
+            definitions = {name: definition for name, definition, _ in check_constraints}
+            if (
+                len(check_constraints) != 2
+                or any(not validated for _, _, validated in check_constraints)
+                or _normalize_pg_definition(definitions.get(f"k{k}_utc_midnight", ""))
+                != _EXPECTED_UTC_MIDNIGHT_CHECK
+                or _normalize_pg_definition(definitions.get(f"k{k}_summary_integrity", ""))
+                != _EXPECTED_SUMMARY_INTEGRITY_CHECK
+            ):
+                raise RuntimeError(f"PostgreSQL K={k} has invalid date/inference constraints")
+            nulls = connection.execute(
+                sql.SQL(
+                    "SELECT EXISTS (SELECT 1 FROM {}.{} WHERE as_of_date IS NULL "
+                    "OR payload IS NULL OR published_at IS NULL "
+                    "OR as_of_date <> date_trunc('day', as_of_date AT TIME ZONE 'UTC') "
+                    "AT TIME ZONE 'UTC' "
+                    "OR payload ?| ARRAY['estimate_id','estimate_ids','record_sha256',"
+                    "'record_type'] "
+                    "OR NOT COALESCE((payload->>'observations') ~ '^[1-9][0-9]*$', false) "
+                    "OR jsonb_typeof(payload #> '{{inference,observations}}') <> 'array' "
+                    "OR jsonb_array_length(payload #> '{{inference,observations}}') "
+                    "<> (payload->>'observations')::integer "
+                    "OR COALESCE((payload #>> '{{inference,sha256}}') ~ "
+                    "'^[0-9a-f]{{64}}$', false) IS NOT TRUE "
+                    "OR payload->>'inference_sha256' IS DISTINCT FROM "
+                    "payload #>> '{{inference,sha256}}')"
+                ).format(_identifier(schema), _identifier(f"k{k}"))
+            ).fetchone()[0]
+            if nulls:
+                raise RuntimeError(f"PostgreSQL K={k} contains an invalid UTC cutoff summary")
+            query = sql.SQL(
+                "SELECT as_of_date,payload::text,payload->>'gold_estimate_manifest_path',"
+                "published_at,{} FROM {}.{} AS p "
+                "ORDER BY as_of_date"
+            ).format(sql.SQL(_ROW_DIGEST_SQL), _identifier(schema), _identifier(f"k{k}"))
+            rows[k] = []
+            digest = hashlib.sha256()
+            with _stream_database_rows(connection, query, f"regime_migration_k{k}") as records:
+                for as_of, payload_text, manifest_path, published_at, row_digest in records:
+                    match = re.search(r"estimate_id=([^/]+)", manifest_path or "")
+                    estimate_id = match.group(1) if match else ""
+                    rows[k].append(
+                        PublishedRow(
+                            estimate_id,
+                            None,
+                            as_of.astimezone(UTC).date(),
+                            "summary",
+                            None,
+                            None,
+                            payload_text,
+                            published_at,
+                        )
+                    )
+                    digest.update(row_digest.encode("ascii"))
+            digests[k] = digest.hexdigest()
+            table_layouts.add(True)
+            continue
         has_row_index = connection.execute(
             "SELECT EXISTS (SELECT 1 FROM pg_attribute "
             "WHERE attrelid = %s::regclass AND attname = 'row_index' "
@@ -514,33 +669,42 @@ def _read_database_rows(
         if primary_key != (expected_key, False):
             raise RuntimeError(f"PostgreSQL K={k} has an unexpected or missing primary key")
         table_layouts.add(not has_row_index)
+        date_keyed_layouts.add(False)
         order_sql = _ROW_ORDER_SQL if has_row_index else 'estimate_id COLLATE "C"'
         selected_columns = (
             "estimate_id,row_index,as_of_date,record_type,observation_ts,"
             if has_row_index
             else "estimate_id,NULL::integer,as_of_date,record_type,NULL::timestamptz,"
         )
-        records = connection.execute(
-            sql.SQL(
-                "SELECT " + selected_columns + "record_sha256,payload::text,published_at,{} "
-                "FROM {}.{} AS p ORDER BY {}"
-            ).format(
-                sql.SQL(_ROW_DIGEST_SQL),
-                _identifier(schema),
-                _identifier(f"k{k}"),
-                sql.SQL(order_sql),
-            )
+        query = sql.SQL(
+            "SELECT " + selected_columns + "record_sha256,payload::text,published_at,{} "
+            "FROM {}.{} AS p ORDER BY {}"
+        ).format(
+            sql.SQL(_ROW_DIGEST_SQL),
+            _identifier(schema),
+            _identifier(f"k{k}"),
+            sql.SQL(order_sql),
         )
         digest = hashlib.sha256()
         rows[k] = []
-        for *row, row_digest in records:
-            rows[k].append(PublishedRow(*row))
-            digest.update(row_digest.encode("ascii"))
+        with _stream_database_rows(connection, query, f"regime_migration_k{k}") as records:
+            for *row, row_digest in records:
+                rows[k].append(PublishedRow(*row))
+                digest.update(row_digest.encode("ascii"))
         digests[k] = digest.hexdigest()
     if len(table_layouts) != 1:
         raise RuntimeError("PostgreSQL K4/K5 table schemas are mixed between legacy and compact")
+    if len(date_keyed_layouts) != 1:
+        raise RuntimeError("PostgreSQL K4/K5 table schemas are mixed before/after migration 007")
     connection.commit()
-    return DatabaseSnapshot(rows, digests, session, table_layouts.pop(), archive_schema_exists)
+    return DatabaseSnapshot(
+        rows,
+        digests,
+        session,
+        table_layouts.pop(),
+        archive_schema_exists,
+        date_keyed_layouts == {True},
+    )
 
 
 def _bind_preflight_session(connection: psycopg.Connection, database: str) -> PreflightSession:
@@ -608,6 +772,43 @@ def _legacy_summary_matches(row: PublishedRow, gold: GoldEstimate) -> bool:
     return False
 
 
+def _full_summary_matches(
+    row: PublishedRow, expected: dict[str, Any], legacy_manifest_hashes: frozenset[str]
+) -> bool:
+    """Match a summary-only row only when its complete nested inference is present."""
+    try:
+        number_hooks = {"parse_int": _json_number, "parse_float": _json_number}
+        payload = json.loads(row.payload, **number_hooks)
+    except TypeError, ValueError:
+        return False
+    if not isinstance(payload, dict) or not isinstance(payload.get("inference"), dict):
+        return False
+    cleaned = {
+        key: value
+        for key, value in payload.items()
+        if key not in {"estimate_id", "estimate_ids", "record_sha256", "record_type"}
+    }
+    manifest_hashes = set(legacy_manifest_hashes)
+    manifest_hashes.add(str(expected.get("gold_estimate_manifest_sha256", "")))
+    for manifest_hash in manifest_hashes:
+        candidate = dict(expected)
+        candidate["gold_estimate_manifest_sha256"] = manifest_hash
+        if cleaned == json.loads(json.dumps(candidate, allow_nan=False), **number_hooks):
+            return True
+    return False
+
+
+def _full_summary_digest_matches(row: PublishedRow, gold: GoldEstimate) -> bool:
+    manifest_hashes = set(gold.legacy_manifest_hashes)
+    manifest_hashes.add(str(gold.summary.get("gold_estimate_manifest_sha256", "")))
+    for manifest_hash in manifest_hashes:
+        candidate = {**gold.summary, "record_type": "summary"}
+        candidate["gold_estimate_manifest_sha256"] = manifest_hash
+        if row.record_sha256 == content_sha256(candidate):
+            return True
+    return False
+
+
 def _publication_pairs(
     gold: dict[int, dict[str, GoldEstimate]], staged: StagedRows
 ) -> dict[PairIds, str]:
@@ -616,7 +817,9 @@ def _publication_pairs(
         for estimate_id, (payload, _, published_at) in staged[k].items():
             estimate = gold[k][estimate_id]
             declared = _pair_ids(payload.get("estimate_ids"))
-            candidates = {declared} if "estimate_ids" in payload else estimate.legacy_pairs
+            if declared is None:
+                declared = _pair_ids(estimate.summary.get("estimate_ids"))
+            candidates = {declared} if declared is not None else estimate.legacy_pairs
             cutoff = payload["as_of_date"]
             matching = []
             for pair in candidates:
@@ -678,9 +881,14 @@ def _verify_published_rows(
             is_summary_only = not states
             summary_modes.add(is_summary_only)
             if is_summary_only:
-                if summary_row.record_sha256 != expected[3] or not _payload_matches(
-                    summary_row.payload, expected[4]
-                ):
+                valid_summary = _full_summary_matches(
+                    summary_row, expected[1], estimate.legacy_manifest_hashes
+                )
+                if summary_row.record_sha256 is not None:
+                    valid_summary = valid_summary and _full_summary_digest_matches(
+                        summary_row, estimate
+                    )
+                if not valid_summary:
                     raise RuntimeError(
                         f"PostgreSQL summary-only row differs from Gold: {estimate_id}"
                     )
@@ -704,7 +912,11 @@ def _verify_published_rows(
                             f"PostgreSQL state differs from Gold at row {index + 1}: {estimate_id}"
                         )
             cutoffs[k][cutoff, summary_row.published_at] += 1
-            staged[k][estimate_id] = (expected[4], expected[3], summary_row.published_at)
+            staged[k][estimate_id] = (
+                expected[1],
+                content_sha256(expected[1]),
+                summary_row.published_at,
+            )
             total_rows += len(rows)
     if len(summary_modes) > 1:
         raise RuntimeError(
@@ -717,6 +929,31 @@ def _verify_published_rows(
         raise RuntimeError(f"PostgreSQL has incomplete K4/K5 cutoff pairs: {unpaired[:3]}")
     _publication_pairs(gold, staged)
     return staged, total_rows, False not in summary_modes
+
+
+def _select_latest_pairs_per_date(
+    gold: dict[int, dict[str, GoldEstimate]], staged: StagedRows
+) -> StagedRows:
+    """Select the newest complete verified publication pair for each cutoff."""
+    pairs = _publication_pairs(gold, staged)
+    by_date: dict[date, list[tuple[datetime, PairIds]]] = {}
+    for pair, cutoff in pairs.items():
+        k4_time = staged[4][pair[0]][2]
+        k5_time = staged[5][pair[1]][2]
+        if k4_time != k5_time:
+            raise RuntimeError(f"K4/K5 pair has inconsistent publication times: {pair}")
+        by_date.setdefault(date.fromisoformat(cutoff), []).append((k4_time, pair))
+
+    selected: StagedRows = {4: {}, 5: {}}
+    for cutoff, choices in by_date.items():
+        newest = max(published_at for published_at, _ in choices)
+        winners = [pair for published_at, pair in choices if published_at == newest]
+        if len(winners) != 1:
+            raise RuntimeError(f"Tied latest verified K4/K5 pairs for {cutoff}: {winners[:3]}")
+        k4_id, k5_id = winners[0]
+        selected[4][k4_id] = staged[4][k4_id]
+        selected[5][k5_id] = staged[5][k5_id]
+    return selected
 
 
 def _constraint_sql(table: str, k: int, *, compact_schema: bool = False) -> str:
@@ -885,6 +1122,7 @@ def _admin_preflight_sql(
     return f"""BEGIN ISOLATION LEVEL READ COMMITTED;
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL TIME ZONE 'UTC';
+SET LOCAL statement_timeout = 0;
 DO $$ BEGIN
   IF NOT {_preflight_lock_exists_sql(session)} THEN
     RAISE EXCEPTION 'Administrative PostgreSQL target does not match read-only preflight';
@@ -961,6 +1199,8 @@ def build_admin_migration_script(
     schema: str,
     staged: StagedRows,
     gold: dict[int, dict[str, GoldEstimate]],
+    *,
+    compact_schema: bool = False,
 ) -> str:
     _identifier(schema)
     lines = []
@@ -976,18 +1216,20 @@ def build_admin_migration_script(
                     published_at,
                 )
             )
-    return f"""CREATE TEMP TABLE summary_stage (
-  k integer NOT NULL, estimate_id text NOT NULL, as_of_date date NOT NULL,
-  record_sha256 text NOT NULL, payload jsonb NOT NULL, published_at timestamptz NOT NULL,
-  PRIMARY KEY (k, estimate_id)
-);
-COPY summary_stage(
-  k,estimate_id,as_of_date,record_sha256,payload,published_at
-) FROM STDIN WITH (FORMAT csv);
-{"".join(lines)}\\.
-DELETE FROM {schema}.k4;
-DELETE FROM {schema}.k5;
-INSERT INTO {schema}.k4(
+    if compact_schema:
+        insert_staged = f"""INSERT INTO {schema}.k4(
+  estimate_id,as_of_date,record_type,record_sha256,payload,published_at
+)
+  SELECT estimate_id,as_of_date,'summary',record_sha256,payload,published_at
+  FROM summary_stage WHERE k=4;
+INSERT INTO {schema}.k5(
+  estimate_id,as_of_date,record_type,record_sha256,payload,published_at
+)
+  SELECT estimate_id,as_of_date,'summary',record_sha256,payload,published_at
+  FROM summary_stage WHERE k=5;
+"""
+    else:
+        insert_staged = f"""INSERT INTO {schema}.k4(
   estimate_id,row_index,as_of_date,record_type,observation_ts,record_sha256,payload,published_at
 )
   SELECT estimate_id,0,as_of_date,'summary',NULL,record_sha256,payload,published_at
@@ -997,9 +1239,178 @@ INSERT INTO {schema}.k5(
 )
   SELECT estimate_id,0,as_of_date,'summary',NULL,record_sha256,payload,published_at
   FROM summary_stage WHERE k=5;
-{_install_constraints_sql(schema, compact_schema=False)}
+"""
+    final_readback = "".join(
+        f"""DO $$ BEGIN
+  IF (SELECT count(*) FROM {schema}.k{k}) <> (
+      SELECT count(*) FROM summary_stage WHERE k={k}
+  ) THEN
+    RAISE EXCEPTION 'K{k} final row count differs from verified staging';
+  END IF;
+  IF EXISTS (
+      SELECT 1 FROM summary_stage s LEFT JOIN {schema}.k{k} p
+        ON p.as_of_date = s.as_of_date::timestamp AT TIME ZONE 'UTC'
+      WHERE s.k={k} AND (
+        p.as_of_date IS NULL OR p.payload IS DISTINCT FROM s.payload
+        OR p.published_at IS DISTINCT FROM s.published_at
+        OR p.payload ?| ARRAY['estimate_id','estimate_ids','record_sha256','record_type']
+      )
+  ) THEN
+    RAISE EXCEPTION 'K{k} final rows differ from verified staging';
+  END IF;
+END $$;
+"""
+        for k in (4, 5)
+    )
+    final_expected_constraints = "".join(
+        f"""CREATE TEMP TABLE _migration_expected_k{k} (
+  as_of_date timestamptz, payload jsonb
+) ON COMMIT DROP;
+ALTER TABLE pg_temp._migration_expected_k{k} ADD CONSTRAINT k{k}_utc_midnight CHECK
+  (as_of_date = date_trunc('day', as_of_date AT TIME ZONE 'UTC')
+   AT TIME ZONE 'UTC');
+ALTER TABLE pg_temp._migration_expected_k{k} ADD CONSTRAINT k{k}_summary_integrity CHECK (
+  NOT (payload ?| ARRAY['estimate_id','estimate_ids','record_sha256','record_type'])
+  AND COALESCE((payload->>'observations') ~ '^[1-9][0-9]*$', false)
+  AND CASE WHEN jsonb_typeof(payload #> '{{inference,observations}}') = 'array'
+      AND COALESCE(payload->>'observations', '') ~ '^[1-9][0-9]*$'
+    THEN jsonb_array_length(payload #> '{{inference,observations}}')
+      = (payload->>'observations')::integer
+    ELSE false END
+  AND COALESCE((payload #>> '{{inference,sha256}}') ~ '^[0-9a-f]{{64}}$', false)
+  AND payload->>'inference_sha256' IS NOT DISTINCT FROM payload #>> '{{inference,sha256}}'
+);
+"""
+        for k in (4, 5)
+    )
+    final_schema_check = "".join(
+        f"""DO $$ DECLARE types text[]; primary_key text[]; pk_deferrable boolean;
+  indexes text[]; checks text[]; expected_checks text[]; BEGIN
+  SELECT array_agg(attname::text || ':' || atttypid::regtype::text || ':' || attnotnull::text
+                  ORDER BY attnum) INTO types
+    FROM pg_attribute WHERE attrelid='{schema}.k{k}'::regclass
+      AND attnum>0 AND NOT attisdropped;
+  IF types IS DISTINCT FROM ARRAY[
+      'as_of_date:timestamp with time zone:true',
+      'payload:jsonb:true',
+      'published_at:timestamp with time zone:true'
+    ]::text[] THEN
+    RAISE EXCEPTION 'Unexpected final column types on {schema}.k{k}';
+  END IF;
+  SELECT array_agg(a.attname::text ORDER BY u.ordinality), c.condeferrable
+    INTO primary_key, pk_deferrable
+    FROM pg_constraint c CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY u(attnum, ordinality)
+    JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=u.attnum
+    WHERE c.conrelid='{schema}.k{k}'::regclass AND c.contype='p'
+    GROUP BY c.condeferrable;
+  IF primary_key IS DISTINCT FROM ARRAY['as_of_date']::text[]
+      OR pk_deferrable IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'Unexpected final primary key on {schema}.k{k}';
+  END IF;
+  SELECT array_agg(indexname::text ORDER BY indexname) INTO indexes FROM pg_indexes
+    WHERE schemaname='{schema}' AND tablename='k{k}';
+  IF indexes IS DISTINCT FROM ARRAY['k{k}_pkey']::text[] THEN
+    RAISE EXCEPTION 'Unexpected final indexes on {schema}.k{k}';
+  END IF;
+  SELECT array_agg(conname::text || ':' || pg_get_constraintdef(oid,false) ORDER BY conname)
+    INTO checks FROM pg_constraint WHERE conrelid='{schema}.k{k}'::regclass
+      AND contype='c' AND convalidated;
+  SELECT array_agg(conname::text || ':' || pg_get_constraintdef(oid,false) ORDER BY conname)
+    INTO expected_checks FROM pg_constraint
+      WHERE conrelid='pg_temp._migration_expected_k{k}'::regclass AND contype='c';
+  IF checks IS DISTINCT FROM expected_checks THEN
+    RAISE EXCEPTION 'Unexpected final check constraints on {schema}.k{k}';
+  END IF;
+END $$;
+"""
+        for k in (4, 5)
+    )
+    return f"""CREATE TEMP TABLE summary_stage (
+  k integer NOT NULL, estimate_id text NOT NULL, as_of_date date NOT NULL,
+  record_sha256 text NOT NULL, payload jsonb NOT NULL, published_at timestamptz NOT NULL,
+  PRIMARY KEY (k, estimate_id), UNIQUE (k, as_of_date)
+);
+COPY summary_stage(
+  k,estimate_id,as_of_date,record_sha256,payload,published_at
+) FROM STDIN WITH (FORMAT csv);
+{"".join(lines)}\\.
+ALTER TABLE {schema}.k4 DROP CONSTRAINT IF EXISTS k4_summary_only;
+ALTER TABLE {schema}.k5 DROP CONSTRAINT IF EXISTS k5_summary_only;
+DELETE FROM {schema}.k4;
+DELETE FROM {schema}.k5;
+{insert_staged}
+ALTER TABLE {schema}.k4 DROP CONSTRAINT IF EXISTS k4_pkey;
+ALTER TABLE {schema}.k5 DROP CONSTRAINT IF EXISTS k5_pkey;
+ALTER TABLE {schema}.k4 DROP CONSTRAINT IF EXISTS k4_check;
+ALTER TABLE {schema}.k5 DROP CONSTRAINT IF EXISTS k5_check;
+ALTER TABLE {schema}.k4 DROP CONSTRAINT IF EXISTS k4_record_type_check;
+ALTER TABLE {schema}.k5 DROP CONSTRAINT IF EXISTS k5_record_type_check;
+ALTER TABLE {schema}.k4 DROP CONSTRAINT IF EXISTS k4_record_sha256_check;
+ALTER TABLE {schema}.k5 DROP CONSTRAINT IF EXISTS k5_record_sha256_check;
+DROP INDEX IF EXISTS {schema}.k4_as_of_date_idx;
+DROP INDEX IF EXISTS {schema}.k5_as_of_date_idx;
+DROP INDEX IF EXISTS {schema}.k4_observation_ts_idx;
+DROP INDEX IF EXISTS {schema}.k5_observation_ts_idx;
+ALTER TABLE {schema}.k4 DROP COLUMN IF EXISTS row_index RESTRICT;
+ALTER TABLE {schema}.k4 DROP COLUMN IF EXISTS observation_ts RESTRICT;
+ALTER TABLE {schema}.k5 DROP COLUMN IF EXISTS row_index RESTRICT;
+ALTER TABLE {schema}.k5 DROP COLUMN IF EXISTS observation_ts RESTRICT;
+UPDATE {schema}.k4 SET payload = payload - 'estimate_id' - 'estimate_ids'
+  - 'record_sha256' - 'record_type';
+UPDATE {schema}.k5 SET payload = payload - 'estimate_id' - 'estimate_ids'
+  - 'record_sha256' - 'record_type';
+ALTER TABLE {schema}.k4 DROP COLUMN estimate_id RESTRICT;
+ALTER TABLE {schema}.k4 DROP COLUMN record_type RESTRICT;
+ALTER TABLE {schema}.k4 DROP COLUMN record_sha256 RESTRICT;
+ALTER TABLE {schema}.k5 DROP COLUMN estimate_id RESTRICT;
+ALTER TABLE {schema}.k5 DROP COLUMN record_type RESTRICT;
+ALTER TABLE {schema}.k5 DROP COLUMN record_sha256 RESTRICT;
+ALTER TABLE {schema}.k4 ALTER COLUMN as_of_date TYPE timestamptz
+  USING (as_of_date::timestamp AT TIME ZONE 'UTC');
+ALTER TABLE {schema}.k5 ALTER COLUMN as_of_date TYPE timestamptz
+  USING (as_of_date::timestamp AT TIME ZONE 'UTC');
+ALTER TABLE {schema}.k4 ADD PRIMARY KEY (as_of_date);
+ALTER TABLE {schema}.k5 ADD PRIMARY KEY (as_of_date);
+ALTER TABLE {schema}.k4 ADD CONSTRAINT k4_utc_midnight CHECK
+  (as_of_date = date_trunc('day', as_of_date AT TIME ZONE 'UTC')
+   AT TIME ZONE 'UTC');
+ALTER TABLE {schema}.k5 ADD CONSTRAINT k5_utc_midnight CHECK
+  (as_of_date = date_trunc('day', as_of_date AT TIME ZONE 'UTC') AT TIME ZONE 'UTC');
+{_install_date_summary_constraints(schema)}
+DO $$ DECLARE table_name text; columns text[]; BEGIN
+  FOREACH table_name IN ARRAY ARRAY['k4','k5'] LOOP
+    SELECT array_agg(attname::text ORDER BY attnum) INTO columns
+      FROM pg_attribute WHERE attrelid=format('{schema}.%I',table_name)::regclass
+        AND attnum>0 AND NOT attisdropped;
+    IF columns IS DISTINCT FROM ARRAY['as_of_date','payload','published_at']::text[] THEN
+      RAISE EXCEPTION 'Unexpected resulting columns on {schema}.%', table_name;
+    END IF;
+  END LOOP;
+END $$;
+{final_expected_constraints}
+{final_schema_check}
+{final_readback}
+GRANT SELECT, INSERT, UPDATE ON {schema}.k4, {schema}.k5 TO regime_writer;
 COMMIT;
 """
+
+
+def _install_date_summary_constraints(schema: str) -> str:
+    return "".join(
+        f"""ALTER TABLE {schema}.k{k} ADD CONSTRAINT k{k}_summary_integrity CHECK (
+  NOT (payload ?| ARRAY['estimate_id','estimate_ids','record_sha256','record_type'])
+  AND COALESCE((payload->>'observations') ~ '^[1-9][0-9]*$', false)
+  AND CASE WHEN jsonb_typeof(payload #> '{{inference,observations}}') = 'array'
+      AND COALESCE(payload->>'observations', '') ~ '^[1-9][0-9]*$'
+    THEN jsonb_array_length(payload #> '{{inference,observations}}')
+      = (payload->>'observations')::integer
+    ELSE false END
+  AND COALESCE((payload #>> '{{inference,sha256}}') ~ '^[0-9a-f]{{64}}$', false)
+  AND payload->>'inference_sha256' IS NOT DISTINCT FROM payload #>> '{{inference,sha256}}'
+);
+"""
+        for k in (4, 5)
+    )
 
 
 def _reconcile_publication_receipts(root: Path, pairs: dict[PairIds, str]) -> None:
@@ -1057,7 +1468,8 @@ def run_summary_migration(
         session = snapshot.session
         if apply and session is None:
             raise RuntimeError("PostgreSQL preflight did not provide a target identity")
-        staged, total_rows, already_summary_only = _verify_published_rows(gold, snapshot.rows)
+        all_staged, total_rows, already_summary_only = _verify_published_rows(gold, snapshot.rows)
+        staged = _select_latest_pairs_per_date(gold, all_staged)
         estimates = len(staged[4]) + len(staged[5])
         state_rows = sum(
             row.record_type == "state" for rows in snapshot.rows.values() for row in rows
@@ -1070,7 +1482,7 @@ def run_summary_migration(
             state_rows,
             already_summary_only,
         )
-        if apply and state_rows:
+        if apply and not snapshot.date_keyed_schema:
             archive = _write_preflight_archive(
                 settings.medallion_dir,
                 settings.destination.database,
@@ -1088,7 +1500,15 @@ def run_summary_migration(
                 already_summary_only,
             )
 
-        cutover = not already_summary_only
+        if snapshot.date_keyed_schema:
+            _reconcile_publication_receipts(
+                settings.medallion_dir, _publication_pairs(gold, staged)
+            )
+            return MigrationSummary(estimates, total_rows, 0, len(staged[4]), len(staged[5]), True)
+
+        # Every pre-007 layout needs one atomic date-keyed cutover, even when it
+        # already contains only compact summaries and has no duplicate cutoffs.
+        cutover = not snapshot.date_keyed_schema
         guard = _admin_preflight_sql(schema, session, snapshot, cutover=cutover)
         with _admin_transaction(admin_container, session, guard, logger) as admin:
             gold_result = migrate_gold_summaries(settings.medallion_dir)
@@ -1096,9 +1516,17 @@ def run_summary_migration(
             migrated_gold = _load_gold(settings.medallion_dir)
             # Conversion changes the estimate manifest digest, so verify the original
             # rows against the new artifacts and the checksum-verified legacy manifest.
-            staged, _, _ = _verify_published_rows(migrated_gold, snapshot.rows)
+            all_staged, _, _ = _verify_published_rows(migrated_gold, snapshot.rows)
+            staged = _select_latest_pairs_per_date(migrated_gold, all_staged)
             if cutover:
-                admin.write(build_admin_migration_script(schema, staged, migrated_gold))
+                admin.write(
+                    build_admin_migration_script(
+                        schema,
+                        staged,
+                        migrated_gold,
+                        compact_schema=snapshot.compact_schema,
+                    )
+                )
             else:
                 admin.write(
                     _install_constraints_sql(schema, compact_schema=snapshot.compact_schema)

@@ -17,7 +17,7 @@ The default command processes every Tuesday from 2010-01-05 to the latest fully 
 - The fixed K4/K5 feature lists come only from the checked-in `data/engine_eval_feature_policy_v1.json`. The weekly executable reads that local file; it performs no remote feature selection or service lookup.
 - Run K4 and K5 independently with up to all process-available CPUs (or fewer if explicitly requested). Do not rank or compare them. Keep state IDs local to each estimate; do not promise that `state_0` means the same thing in another week.
 - Save Bronze source snapshots, Silver feature matrices, and complete Gold estimates before PostgreSQL publication. Weekly runs create no plots or image files.
-- A rerun for the same cutoff and input/config/code hashes is idempotent. Published estimate IDs are checked before fitting. If only PostgreSQL publication failed, retry from hash-verified Gold without refitting or reading `macro_loader`.
+- Last-only reruns are date-idempotent and reuse verified Gold. A full backfill always refits under a unique computation generation, preserving older Gold vintages while replacing the date-keyed PostgreSQL active pair.
 
 ## 2. Fixed local feature policy
 
@@ -57,9 +57,9 @@ Store numeric arrays and time series as typed Parquet; nested metadata as canoni
 
 ## 5. PostgreSQL destination
 
-Use **one database** named `regime_engine`, schema `regime_engine`, and two tables: `k4` and `k5` (unquoted PostgreSQL identifiers, therefore lowercase). Connect with role `regime_writer`; load its password only from a protected secret file. Host/port default to `10.10.1.3:54321`, TLS disabled, configurable for deployment. Admin-run migrations create the schema and tables, then grant only schema `USAGE` and table `SELECT, INSERT` to the runtime role. Never place a password in this repository, generated config, or logs.
+Use **one database** named `regime_engine`, schema `regime_engine`, and two tables: `k4` and `k5` (unquoted PostgreSQL identifiers, therefore lowercase). Connect with role `regime_writer`; load its password only from a protected secret file. Host/port default to `10.10.1.3:54321`, TLS disabled, configurable for deployment. Admin-run migrations create the schema and tables, then grant schema `USAGE` and table `SELECT, INSERT, UPDATE` for date-keyed upserts to the runtime role. Never place a password in this repository, generated config, or logs.
 
-Each table stores one immutable row per estimate ID and cutoff, including feature tuple/hash, source/code/config provenance, retrospective-vintage label, current filtered state and confidence, transition/start probabilities, model parameters, training likelihood, forecasts, Gold payload hashes, and publication metadata. Verify both Gold estimates and publish K4/K5 in one transaction per cutoff; use insert-on-conflict with content equality and reject conflicts. On retry, reuse committed Gold rather than refitting.
+Each active table stores one summary per UTC cutoff date in columns `as_of_date`, `payload`, and `published_at`; the UTC-midnight date is its primary key. Estimate identities and artifact hashes remain in Gold, and the published summary omits `estimate_id`, `record_sha256`, and `record_type` fields. Verify both Gold estimates and upsert K4/K5 in one transaction per cutoff; a failed member rolls back the pair.
 
 ## 6. Atomic implementation work
 
@@ -93,15 +93,15 @@ Deliver end-to-end orchestration in the single script, schedule configuration us
 
 ### RE-008 — State persistence diagnostics and cross-estimate matching — implemented; full population pending
 
-Add the versioned `state_persistence` object to each Gold model summary and the same PostgreSQL summary payload. Include expected dwell from each transition diagonal, argmax run survival with left/right censoring, bootstrap uncertainty conditional on the decoded sequence, calendar-time occupancy that excludes long gaps, completed-run lengths and elapsed seconds, and the current run as a lower bound. Expose `--compare-estimates CURRENT_ID REFERENCE_ID` as a read-only command over checksum-verified Gold summaries. Require matching K and ordered feature tuples; use Gaussian Bhattacharyya distances with a global assignment and explicit ambiguous/unmatched outputs. Keep one `record_type='summary'` row per estimate and create no state record rows.
+Add the versioned `state_persistence` object to each Gold model summary and the same PostgreSQL summary payload. Include expected dwell from each transition diagonal, argmax run survival with left/right censoring, bootstrap uncertainty conditional on the decoded sequence, calendar-time occupancy that excludes long gaps, completed-run lengths and elapsed seconds, and the current run as a lower bound. Expose `--compare-estimates CURRENT_ID REFERENCE_ID` as a read-only command over checksum-verified Gold summaries. Require matching K and ordered feature tuples; use Gaussian Bhattacharyya distances with a global assignment and explicit ambiguous/unmatched outputs. Keep one summary payload per active date and create no state record rows.
 
-### RE-009 — Compact summary tables and Tuesday 17:00 schedule — in progress
+### RE-009 — Date-keyed summary tables and Tuesday 17:00 schedule — implementation in progress; rollout pending
 
-Drop the obsolete PostgreSQL columns `row_index` and `observation_ts`, key each active table by `estimate_id`, and retain only validated summary records. Export and verify the legacy state-row archive outside PostgreSQL before retiring its tables, so no PostgreSQL table retains state record types. Active Medallion Parquet artifacts have no `row_index` or `observation_ts` columns and all Gold manifests already contain only `summary` records; retain their timestamps and nested inference history because they are required for point-in-time filtering and persistence analysis. Backfill all Tuesdays from 2010-01-05 through the latest fully closed Tuesday, then enable two local `.venv` cron entries for Tuesday 17:00 Europe/Amsterdam, K4 and K5, each using `--cpus auto`.
+Validate and privately archive every pre-migration PostgreSQL row against checksum-verified Gold, then retain only the latest complete verified K4/K5 pair per date. Active PostgreSQL tables have exactly `as_of_date TIMESTAMPTZ PRIMARY KEY`, `payload JSONB`, and `published_at TIMESTAMPTZ`; no estimate identity/hash/type keys are stored in active columns or payloads. Backfill all Tuesdays from 2010-01-05 through the latest fully closed Tuesday, then install two local `.venv` cron entries for Tuesday 17:00 Europe/Amsterdam, K4 and K5, each using `--cpus auto --compute_last_only`.
 
 ## 7. Acceptance
 
-- `compute_regimes.py --compute_day_of_week tue --cpus auto` produces Gold estimates and destination rows for every eligible Tuesday from 2010-01-05 through the latest fully closed Tuesday. All results are explicitly labelled retrospective because historical source vintages are unavailable.
+- `compute_regimes.py --compute_day_of_week tue --cpus auto` refits every eligible Tuesday from 2010-01-05 through the latest fully closed Tuesday and atomically replaces the active K4/K5 pair for each date. `--compute_last_only` restricts a run to the latest cutoff and skips only an already published pair verified against Gold.
 - Both K-specific ordered feature lists match the local snapshot and tuple hashes.
 - Every included observation satisfies the Tuesday cutoff. Current revised source values may be used for older observations; the persisted vintage label discloses this limitation.
 - HMM fitting uses the full expanding window with no OOS/holdout split; persisted outputs include fit likelihoods, filtered regimes, and forecasts.
@@ -110,7 +110,7 @@ Drop the obsolete PostgreSQL columns `row_index` and `observation_ts`, key each 
 - The command creates no plot/image files, no candidate/model ranking, and no OOS evaluation metrics.
 - Repeating the same cutoff is idempotent. Gold survives PostgreSQL outage and publication retry does not refit.
 - Gold payload and PostgreSQL references pass hash/content checks; both table writes for a cutoff are atomic.
-- Two `.venv` cron entries are enabled for Tuesday at 17:00 Europe/Amsterdam, one for K4 and one for K5; the shared lock queues them instead of skipping the second job.
+- Two `.venv` cron command specifications use Tuesday at 17:00 Europe/Amsterdam, one for K4 and one for K5, with `--cpus auto --compute_last_only`; install them only after the active backfill and migration are complete.
 - Both cron entries use the maximum CPU count available to the process, including its cgroup quota.
 - A clean deployment uses the local `.venv`, local feature snapshot, and protected database secret; the job needs no external evaluation/tracking service.
 

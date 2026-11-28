@@ -31,17 +31,17 @@ uv sync --python 3.15.2 --extra dev
 
 ## Run and resume
 
-The default command computes K4 and K5 for every Tuesday from 2010-01-05 through the latest fully closed Tuesday:
+The default command recomputes K4 and K5 for every Tuesday from 2010-01-05 through the latest fully closed Tuesday, even when that cutoff already has a published summary:
 
 ```bash
-.venv/bin/python compute_regimes.py --compute_day_of_week tue --cpus 4
+.venv/bin/python compute_regimes.py --compute_day_of_week tue --cpus auto
 ```
 
 Use `--cpus auto` (also the CLI default) to use the CPUs available to the process, respecting affinity and the tightest parent or child cgroup quota. HMM initializations run in parallel up to the number of seeds; each worker limits native BLAS/OpenMP pools to one thread to avoid nested oversubscription. The runtime currently exposes 6 CPUs, so scheduled jobs use 6 concurrent starts.
 
 The individual scheduled jobs use the same command with `--k 4` or `--k 5`. Each job writes its model to Gold; PostgreSQL publication waits until both matching Gold estimates are present and verified, then commits K4 and K5 together. A K4-only scheduled pass may therefore finish staging Gold without publishing; the queued K5 pass completes those paired transactions. `--start-date` and `--end-date` bound a backfill; `--as-of-date` runs one closed Tuesday. Dates must be Tuesdays and cannot be in the future. Each cutoff needs at least 504 complete observations.
 
-Estimate identity includes the Tuesday, shared K4/K5 source-prefix hash, feature policy, code and lockfile hashes, model configuration (including the training-window start), and runtime versions. A historical revision affecting only K5 therefore changes both member identities for that cutoff. Previously published IDs are skipped only after matching Gold artifacts pass checksum and identity checks; a database estimate with a missing Gold artifact fails closed and preserves the remaining files. If Gold exists but a database write failed, rerunning loads the verified Gold and retries publication. An interrupted uncommitted Gold estimate is cleaned up before refitting. `--dry-run` performs no persistence or database writes. To retry a completed run directly from Gold, use:
+Estimate identity includes the Tuesday, shared K4/K5 source-prefix hash, feature policy, code and lockfile hashes, model configuration (including the training-window start), and runtime versions. A full backfill refits every eligible cutoff and atomically replaces the active PostgreSQL pair by date. `--compute_last_only` (also `--compute-last-only`) processes just the latest fully closed Tuesday and skips it only when its K4/K5 date pair verifies against Gold. Identity remains in Gold. `--dry-run` performs no persistence or database writes. To retry a completed run directly from Gold, use:
 
 ```bash
 .venv/bin/python compute_regimes.py --retry-run-id <run_id>
@@ -80,23 +80,31 @@ docker exec -i quant-postgres psql -U postgres -d regime_engine -v ON_ERROR_STOP
 docker exec -i quant-postgres psql -U postgres -d regime_engine -v ON_ERROR_STOP=1 < migrations/004_regime_writer_database_privileges.sql
 docker exec -i quant-postgres psql -U postgres -d regime_engine -v ON_ERROR_STOP=1 < migrations/005_summary_only_publication.sql
 docker exec -i quant-postgres psql -U postgres -d regime_engine -v ON_ERROR_STOP=1 < migrations/006_compact_summary_table.sql
+docker exec -i quant-postgres psql -U postgres -d regime_engine -v ON_ERROR_STOP=1 < migrations/007_date_keyed_summary_tables.sql
 ```
 
 For an existing installation with legacy state rows in the active tables, run the verified summary migration after migrations 001–004:
 
 ```bash
-.venv/bin/python -m regime_engine.migration_cli                 # read-only preflight
-.venv/bin/python -m regime_engine.migration_cli --apply          # Gold conversion + summary-only rows
-docker exec -i quant-postgres psql -U postgres -d regime_engine -v ON_ERROR_STOP=1 < migrations/006_compact_summary_table.sql
+.venv/bin/python -m regime_engine.migration_cli                 # read-only checksum-verified preflight
+.venv/bin/python -m regime_engine.migration_cli --apply          # archive, select, and atomically apply
 ```
 
-The migration verifies every published K4/K5 observation against checksum-verified Gold before it writes. It keeps previous Gold manifests and timelines in the sibling `.regime-engine-archive/<lake-root-name>/summary-only-v1` directory. Before converting active legacy state rows, it writes and reads back a private gzip JSONL snapshot of the exact repeatable-read PostgreSQL rows under `~/.local/share/regime-engine/postgres-archive/`; the snapshot includes per-table row counts and source digests. It does not create PostgreSQL archive tables. If an older deployment already has a `regime_engine_archive` schema, export and restore-verify that schema outside PostgreSQL, then drop it before running the summary migration or migration 006. Migration 005 enforces summary payloads. For an existing deployment, run migration 006 after the summary migration CLI; the CLI verifies/converts Gold and summary rows but does not remove the two legacy columns. Migration 006 removes obsolete `row_index` and `observation_ts`, keys each table by `estimate_id`, checks exact table/index definitions, rejects invalid or null publication timestamps, delete triggers, and inbound foreign keys, and aborts on unknown dependencies. Existing rows retain their date, type, hash, payload, and publication time. For an empty installation, apply migrations 001–006 in order.
+The migration validates every existing K4/K5 row against checksum-verified Gold before selecting the latest complete verified pair per date. Inconsistent pairs or tied latest pairs fail closed. Its read-only PostgreSQL connection sets `statement_timeout=0` through connection startup options, scoped to that connection only, and streams large result sets; role and server settings are unchanged. Before applying, it writes and restore-verifies a private gzip JSONL snapshot of every exact pre-migration PostgreSQL row under `~/.local/share/regime-engine/postgres-archive/`, outside PostgreSQL. Gold identity and hashes remain in Gold and the private archive. Apply is transactional and idempotent. Migration 007 leaves exactly three active columns: `as_of_date TIMESTAMPTZ` at UTC midnight, `payload JSONB`, and `published_at TIMESTAMPTZ`; the date is the primary key. No `estimate_id`, `estimate_ids`, `record_sha256`, or `record_type` key appears in the active payload. Inference count and hash constraints remain enforced. For an empty installation, apply migrations 001–007 in order. For an existing installation, use the read-only preflight followed by `migration_cli --apply`; the CLI selects pairs and applies the final schema without separately running migration 007.
 
-The admin owns the database, destination schema, and tables. The runtime `regime_writer` role receives database `CONNECT`, schema `USAGE`, and table `SELECT, INSERT`; it cannot create or alter database objects or temporary objects. Migration 004 also removes inherited `CREATE` on the `public` schema in this dedicated database. Its default transactions are writable so the granted inserts work. Each active table stores exactly one summary row per estimate with columns `estimate_id`, `as_of_date`, `record_type`, `record_sha256`, `payload`, and `published_at`; `estimate_id` is the primary key. The database contains no archived state-row tables. The inference history is nested in the summary with its observation count and SHA-256; the table constraints reject empty or inconsistent histories. K4 and K5 publication for each cutoff is one transaction and checks immutable row hashes and payloads before accepting an existing estimate. If publication needs to repair a missing K4/K5 partner, it copies the existing member's `published_at` so both rows still form one verified cutoff pair.
+The admin owns the database, destination schema, and tables. The runtime `regime_writer` role receives database `CONNECT`, schema `USAGE`, and table `SELECT, INSERT, UPDATE` for date-keyed upserts; it cannot create or alter database objects or temporary objects. Each active table stores one summary row per cutoff with exactly `as_of_date`, `payload`, and `published_at`; `as_of_date` is its primary key. The database contains no archived state-row tables or estimate identity/hash metadata. The nested inference keeps its count and SHA-256, with matching database integrity constraints. K4 and K5 are replaced together in one transaction per cutoff, so a failure restores both previous rows.
 
 ## Schedule and logs
 
-Two user crontab entries run Tuesday at 17:00 Europe/Amsterdam: one for K4 and one for K5. Both call the repository `.venv` with `--cpus auto`. A shared file lock under the Medallion root queues the jobs so neither is skipped, even if different log directories are configured. The first job records an active Bronze source snapshot and stages its K estimates in Gold; the other job reuses that exact snapshot. PostgreSQL publishes each complete K4/K5 cutoff in one transaction. After both K passes finish the full range, the pointer clears even if cutoffs failed; the next scheduled run fetches a fresh source snapshot and retries missing estimates with current code/config/data hashes. Each job backfills missing or incomplete cutoffs since 2010 and skips matching estimates only when both Gold and PostgreSQL records verify.
+Cron command specification (do not install until the active backfill is complete): the crontab pins `CRON_TZ=Europe/Amsterdam`; both Tuesday 17:00 jobs use the repository `.venv`, `--cpus auto`, and `--compute_last_only`:
+
+```cron
+CRON_TZ=Europe/Amsterdam
+0 17 * * 2 cd /path/to/regime-engine && .venv/bin/python compute_regimes.py --compute_day_of_week tue --k 4 --cpus auto --compute_last_only
+0 17 * * 2 cd /path/to/regime-engine && .venv/bin/python compute_regimes.py --compute_day_of_week tue --k 5 --cpus auto --compute_last_only
+```
+
+The shared file lock queues the K jobs. Each checks the latest fully closed Tuesday and skips only when the active K4/K5 date pair verifies against Gold; otherwise the complete pair is fitted/published transactionally.
 
 The development test suite enforces at least 85% statement coverage with `pytest-cov`.
 
