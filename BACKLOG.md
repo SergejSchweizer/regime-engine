@@ -1,6 +1,6 @@
 # Regime Engine — Compute-Only Backlog
 
-Status: RE-001 through RE-011 are deployed; implementation, acceptance tests, full Tuesday backfill, and PostgreSQL/Gold population audits are complete. Sequential K4/K5 cron entries are active. RE-012 through RE-018 are proposed, unimplemented PRs for persistent state identity and English regime labels.
+Status: RE-001 through RE-011 are deployed; implementation, acceptance tests, full Tuesday backfill, and PostgreSQL/Gold population audits are complete. Sequential K4/K5 cron entries are active. RE-013 through RE-018 are proposed, unimplemented PRs for persistent state identity and English regime labels.
 Scope: point-in-time estimates for every Tuesday starting 2010-01-05, K=4 and K=5 with fixed local feature lists, expanding windows ending at each `available_at` cutoff, Gold medallion persistence, and PostgreSQL publication. There is no model evaluation, holdout/OOS split, feature selection, model ranking, or image generation.
 
 ## 1. Target behavior
@@ -113,15 +113,17 @@ These PRs are proposed work, not deployed behavior. Keep the current compute-onl
 
 Candidate labels for the 2026-11-24 local states: K4: state 0 `Mid USD+`, state 1 `Mid USD-`, state 2 `Stress`, state 3 `Calm USD+`; K5: state 0 `Calm USD+`, state 1 `Calm USD-`, state 2 `High USD-`, state 3 `Stress`, state 4 `Mid USD+`. `USD+`/`USD-` mean relatively high/low USD index levels, not direction of change. An approved anchor can assign different stable IDs and labels; names must remain concise, English, interpretable, and unique within each K and policy version.
 
-### RE-012 — PR: Robust covariance matching — planned
+### RE-012 — PR: Robust covariance matching — implemented
 
 **Depends on:** RE-008. Investigate the 2024-01-09 K4 covariance symmetry failure; distinguish floating-point noise from invalid inputs using a documented, scale-aware criterion before symmetric positive-definite validation. Preserve meaningful rejection and existing distance/assignment behavior.
 
 **Acceptance:**
 
-- [ ] The recorded historical case and its two adjacent weekly comparisons complete without masking material asymmetry; characterize the actual stored differences.
-- [ ] Tests cover tiny near-zero covariance entries, scale differences, non-finite values, genuinely asymmetric and non-positive-definite matrices, and known matching results.
-- [ ] No historical data is rewritten by the comparison; matcher thresholds and any changes are documented.
+- [x] The recorded historical case and its two adjacent weekly comparisons complete without masking material asymmetry; characterize the actual stored differences.
+- [x] Tests cover tiny near-zero covariance entries, scale differences, non-finite values, genuinely asymmetric and non-positive-definite matrices, and known matching results.
+- [x] No historical data is rewritten by the comparison; matcher thresholds and any changes are documented.
+
+The matcher accepts pair-specific roundoff up to eight float64 epsilons times the geometric mean of feature variances, while retaining the relative tolerance and positive-definite checks. The verified 2024-01-09 comparison and both adjacent weeks pass without changing Gold data.
 
 ### RE-013 — PR: Versioned reference and label policy — planned
 

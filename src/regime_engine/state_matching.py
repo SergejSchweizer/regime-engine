@@ -16,6 +16,7 @@ from scipy.optimize import linear_sum_assignment
 _DISTANCE_THRESHOLD = math.log(2.0)
 _PLAUSIBILITY_LOSS = 0.05
 _SYMMETRY_REL_TOL = 1e-10
+_SYMMETRY_ROUNDOFF_TOL = 8 * np.finfo(np.float64).eps
 _RECIPROCAL_CONDITION_FLOOR = 1e-8
 
 
@@ -33,6 +34,28 @@ def _scale_exponents(variances: np.ndarray) -> np.ndarray:
 
 def _rescale_covariance(covariance: np.ndarray, exponents: np.ndarray) -> np.ndarray:
     return np.ldexp(covariance, exponents[:, None] + exponents[None, :])
+
+
+def _is_materially_asymmetric(
+    covariance: np.ndarray, variances: np.ndarray, exponents: np.ndarray
+) -> bool:
+    # Keep the 1e-10 relative allowance for nonzero entries. Near zero, also
+    # allow an absolute difference up to 8 * float64 eps * sqrt(var_i * var_j),
+    # the covariance scale of that feature pair. Unrelated variances have no effect.
+    pair_scales = np.maximum(np.abs(covariance), np.abs(covariance.T))
+    nonzero = pair_scales > 0.0
+    normalized = np.divide(covariance, pair_scales, out=np.zeros_like(covariance), where=nonzero)
+    beyond_relative_tolerance = np.abs(normalized - normalized.T) > _SYMMETRY_REL_TOL
+    if not beyond_relative_tolerance.any():
+        return False
+
+    # Compare in power-of-two scaled coordinates to keep the variance product
+    # and tolerance in range. Overflow in the difference exceeds the allowance.
+    stddevs = np.sqrt(np.ldexp(variances, 2 * exponents))
+    with np.errstate(over="ignore", under="ignore"):
+        scaled_difference = np.abs(_rescale_covariance(covariance - covariance.T, exponents))
+    beyond_roundoff = scaled_difference > _SYMMETRY_ROUNDOFF_TOL * np.outer(stddevs, stddevs)
+    return bool(np.any(beyond_relative_tolerance & beyond_roundoff))
 
 
 def _native_logdet(cholesky: np.ndarray, exponents: np.ndarray) -> float:
@@ -144,21 +167,14 @@ def _summary_arrays(
     symmetric_covariances = np.empty_like(covariances)
     logdets: list[float] = []
     for state_id, covariance in enumerate(covariances):
-        pair_scales = np.maximum(np.abs(covariance), np.abs(covariance.T))
-        normalized_asymmetry = np.zeros_like(covariance)
-        nonzero_pairs = pair_scales > 0.0
-        normalized_asymmetry[nonzero_pairs] = np.abs(
-            covariance[nonzero_pairs] / pair_scales[nonzero_pairs]
-            - covariance.T[nonzero_pairs] / pair_scales[nonzero_pairs]
-        )
-        if np.any(normalized_asymmetry > _SYMMETRY_REL_TOL):
-            raise ValueError(f"{label} covariance for state {state_id} is materially asymmetric")
-        symmetric_covariance = _covariance_average(covariance, covariance.T)
-        variances = symmetric_covariance.diagonal()
+        variances = covariance.diagonal()
         error = f"{label} covariance for state {state_id} is not positive definite"
         if (variances <= 0.0).any():
             raise ValueError(error)
         exponents = _scale_exponents(variances)
+        if _is_materially_asymmetric(covariance, variances, exponents):
+            raise ValueError(f"{label} covariance for state {state_id} is materially asymmetric")
+        symmetric_covariance = _covariance_average(covariance, covariance.T)
         with np.errstate(over="ignore"):
             scaled_covariance = _rescale_covariance(symmetric_covariance, exponents)
         if not np.isfinite(scaled_covariance).all():

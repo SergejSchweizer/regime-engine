@@ -294,6 +294,8 @@ def test_rejects_incompatible_summaries(
         ([[1.0, 2.0], [2.0, 1.0]], "positive definite"),
         ([[2.0, 2.0], [2.0, 2.0]], "positive definite"),
         ([[1.0, float("nan")], [float("nan"), 1.0]], "finite"),
+        ([[1.0, math.inf], [0.0, 1.0]], "finite"),
+        ([[1.0, 0.0], [-math.inf, 1.0]], "finite"),
     ],
 )
 def test_rejects_invalid_covariances(covariance: list[list[float]], message: str) -> None:
@@ -322,6 +324,67 @@ def test_tolerates_roundoff_sized_covariance_asymmetry() -> None:
     reference = _summary([[0.0, 0.0]])
 
     assert compare_summaries(current, reference)["current_states"][0]["status"] == "matched"
+
+
+def test_historical_k4_tiny_covariance_asymmetry_matches_its_symmetric_average() -> None:
+    # K4 on 2024-01-09, state 0, principal submatrix for usd_broad_log_level
+    # and vix_return_geom_20obs_pct from the published Gold estimate.
+    upper, lower = 1.3686036776560824e-08, 1.3686036774206677e-08
+    variance_a, variance_b = 0.0014129261346994774, 0.027508314158731947
+    midpoint = (upper + lower) / 2
+    current = _summary([[0.0, 0.0]], [[[variance_a, upper], [lower, variance_b]]])
+    symmetric = _summary([[0.0, 0.0]], [[[variance_a, midpoint], [midpoint, variance_b]]])
+    reference = _summary([[0.01, -0.03]], [[[variance_a, 0.0], [0.0, variance_b]]])
+
+    assert compare_summaries(current, reference) == compare_summaries(symmetric, reference)
+    assert compare_summaries(reference, current) == compare_summaries(reference, symmetric)
+    assert current["state_covariances_native"] == [[[variance_a, upper], [lower, variance_b]]]
+
+
+@pytest.mark.parametrize(
+    ("exponent_a", "exponent_b"), [(0, 0), (-1020, -1020), (700, 700), (1022, -1022)]
+)
+def test_near_zero_symmetry_allowance_scales_with_both_variances(
+    exponent_a: int, exponent_b: int
+) -> None:
+    variance_a, variance_b = math.ldexp(1.0, exponent_a), math.ldexp(1.0, exponent_b)
+    covariance_exponent = (exponent_a + exponent_b) // 2
+    roundoff = math.ldexp(2 * math.ulp(1.0), covariance_exponent)
+    material = math.ldexp(32 * math.ulp(1.0), covariance_exponent)
+    means = [[0.0, 0.0]]
+    reference = _summary(means, [[[variance_a, 0.0], [0.0, variance_b]]])
+    current = _summary(means, [[[variance_a, roundoff], [-roundoff, variance_b]]])
+
+    state = compare_summaries(current, reference)["current_states"][0]
+
+    assert state["status"] == "matched"
+    assert state["candidates"][0]["distance"] == 0.0
+    with pytest.raises(ValueError, match="current covariance for state 0 is materially asymmetric"):
+        compare_summaries(_summary(means, [[[variance_a, material], [0.0, variance_b]]]), reference)
+
+
+def test_large_unrelated_variance_cannot_hide_material_asymmetry() -> None:
+    current = _summary([[0.0] * 3], [[[1.0, 1e-12, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1e300]]])
+    with pytest.raises(ValueError, match="materially asymmetric"):
+        compare_summaries(current, _summary([[0.0] * 3]))
+
+
+def test_overflowing_asymmetry_is_rejected_before_averaging() -> None:
+    large = np.finfo(np.float64).max
+    current = _summary([[0.0, 0.0]], [[[large, large], [-large, large]]])
+
+    with np.errstate(over="raise"), pytest.raises(ValueError, match="materially asymmetric"):
+        compare_summaries(current, _summary([[0.0, 0.0]]))
+
+
+def test_roundoff_allowance_does_not_admit_singular_symmetric_average() -> None:
+    roundoff = 2 * math.ulp(1.0)
+    current = _summary(
+        [[0.0] * 3], [[[1.0, 1.0, roundoff], [1.0, 1.0, 0.0], [-roundoff, 0.0, 1.0]]]
+    )
+
+    with pytest.raises(ValueError, match="not positive definite"):
+        compare_summaries(current, _summary([[0.0] * 3]))
 
 
 def test_feature_tuple_hash_must_match_when_present_on_both_summaries() -> None:
