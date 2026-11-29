@@ -14,7 +14,8 @@ def parse_args() -> argparse.Namespace:
         description=(
             "Verify Gold/PostgreSQL publications, archive source rows, and migrate to "
             "date-keyed active summaries."
-        )
+        ),
+        epilog=("Set REGIME_IDENTITY_POLICY_PATH to verify Gold estimates with active identity."),
     )
     parser.add_argument(
         "--apply",

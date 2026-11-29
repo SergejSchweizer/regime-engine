@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -13,9 +14,18 @@ import psycopg
 from psycopg import sql
 
 from .config import DatabaseSettings, read_password
-from .medallion import _validate_inference_frame, inference_history, load_existing_estimate
+from .medallion import (
+    StateIdentityContext,
+    StateIdentityExpectations,
+    StateIdentityValidationError,
+    _validate_inference_frame,
+    inference_history,
+    load_existing_estimate,
+    validate_state_identity,
+)
 
 _IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]*$")
+_IDENTITY_PAIR_KEY = "state_identity_effective_digests"
 
 
 def _id(value: str) -> sql.Identifier:
@@ -28,6 +38,9 @@ def make_records(
     summary: dict[str, Any],
     states: pd.DataFrame,
     as_of_date: date,
+    *,
+    expected_state_identity: StateIdentityExpectations | None = None,
+    state_identity_context: StateIdentityContext | None = None,
 ) -> list[tuple[date, dict[str, Any]]]:
     inference = inference_history(states)
     _validate_inference_frame(states, summary, str(summary.get("estimate_id", "unknown")))
@@ -39,6 +52,12 @@ def make_records(
         raise RuntimeError(
             f"Publication inference differs from verified Gold: {summary['estimate_id']}"
         )
+    validate_state_identity(
+        summary,
+        states,
+        expected_state_identity=expected_state_identity,
+        state_identity_context=state_identity_context,
+    )
     # Estimate identity and the payload digest remain in Gold. PostgreSQL exposes
     # only the active date summary and its integrity-checked inference history.
     header = {
@@ -114,6 +133,7 @@ def _has_gold_pair_lineage(
 ) -> bool:
     expected_ids = {str(k): estimate_ids[k] for k in (4, 5)}
     catalog = medallion_dir / "gold" / "_metadata" / "regime_engine"
+    found_consistent = False
     for path in catalog.glob("run_id=*/run.json"):
         try:
             metadata = json.loads(path.read_text(encoding="utf-8"))
@@ -132,6 +152,28 @@ def _has_gold_pair_lineage(
             or set(metadata.get("completed_ks", [4, 5])) != {4, 5}
         ):
             continue
+        if any(
+            _IDENTITY_PAIR_KEY in item for item in (metadata, lineage, summaries[4], summaries[5])
+        ):
+            digests = []
+            for k in (4, 5):
+                identity = summaries[k].get("state_identity")
+                policy = identity.get("policy") if isinstance(identity, dict) else None
+                digests.append(policy.get("effective_digest") if isinstance(policy, dict) else None)
+            if (
+                lineage.get(_IDENTITY_PAIR_KEY) != digests
+                or any(summaries[k].get(_IDENTITY_PAIR_KEY) != digests for k in (4, 5))
+                or (_IDENTITY_PAIR_KEY in metadata and metadata[_IDENTITY_PAIR_KEY] != digests)
+            ):
+                continue
+        generation_key = "computation_generation"
+        if any(generation_key in item for item in (lineage, summaries[4], summaries[5])):
+            if generation_key not in lineage or any(
+                generation_key not in summaries[k]
+                or summaries[k][generation_key] != lineage[generation_key]
+                for k in (4, 5)
+            ):
+                raise RuntimeError(f"Gold run {run_id} has inconsistent computation_generation")
         source_sha = metadata.get("source_sha256") or lineage.get("source_sha256")
         if not source_sha:
             continue
@@ -161,8 +203,8 @@ def _has_gold_pair_lineage(
                 consistent = False
                 break
         if consistent:
-            return True
-    return False
+            found_consistent = True
+    return found_consistent
 
 
 def has_verified_published_pair(
@@ -170,8 +212,15 @@ def has_verified_published_pair(
     schema: str,
     as_of_date: date,
     medallion_dir: Path,
+    *,
+    expected_state_identity_by_k: Mapping[int, StateIdentityExpectations] | None = None,
+    state_identity_context_by_k: Mapping[int, StateIdentityContext] | None = None,
 ) -> bool:
-    """Return true when both active date rows independently match verified Gold."""
+    """Return true when both active date rows match verified Gold and any pinned digests."""
+    expectations = expected_state_identity_by_k or {}
+    contexts = state_identity_context_by_k or {}
+    if (expectations.keys() | contexts.keys()) - {4, 5}:
+        raise ValueError("state_identity expectations must be keyed by K4 or K5")
     password = read_password(settings.password_file)
     conninfo = {
         "host": settings.host,
@@ -216,13 +265,28 @@ def has_verified_published_pair(
         if not match:
             return False
         estimate_id = match.group(1)
-        cached = load_existing_estimate(medallion_dir, estimate_id, {"estimate_id": estimate_id})
+        load_options = {"state_identity_context": contexts[k]} if k in contexts else {}
+        try:
+            cached = load_existing_estimate(
+                medallion_dir, estimate_id, {"estimate_id": estimate_id}, **load_options
+            )
+        except StateIdentityValidationError:
+            return False
         if cached is None:
             return False
         summary, states = cached
         if date.fromisoformat(summary["as_of_date"]) != as_of_date:
             return False
-        expected = make_records(summary, states, as_of_date)[0][1]
+        try:
+            [(_, expected)] = make_records(
+                summary,
+                states,
+                as_of_date,
+                expected_state_identity=expectations.get(k),
+                state_identity_context=contexts.get(k),
+            )
+        except ValueError:
+            return False
         if _canonical_json(expected) != _canonical_json(payload):
             return False
         verified[k] = estimate_id
@@ -239,9 +303,30 @@ def publish_models(
     schema: str,
     as_of_date: date,
     models: dict[int, tuple[dict[str, Any], pd.DataFrame]],
+    *,
+    expected_state_identity_by_k: Mapping[int, StateIdentityExpectations] | None = None,
+    state_identity_context_by_k: Mapping[int, StateIdentityContext] | None = None,
 ) -> None:
+    """Validate and publish one complete date pair in a single transaction."""
     if set(models) != {4, 5}:
         raise ValueError("A Tuesday cutoff must publish complete K4 and K5 estimates together")
+    expectations = expected_state_identity_by_k or {}
+    contexts = state_identity_context_by_k or {}
+    if (expectations.keys() | contexts.keys()) - models.keys():
+        raise ValueError("state_identity expectations must be keyed by K4 or K5")
+    prepared: dict[int, str] = {}
+    for k in sorted(models):
+        summary, states = models[k]
+        if summary.get("k") != k or summary.get("as_of_date") != as_of_date.isoformat():
+            raise ValueError(f"K={k} summary identity does not match publication date")
+        [(_, payload)] = make_records(
+            summary,
+            states,
+            as_of_date,
+            expected_state_identity=expectations.get(k),
+            state_identity_context=contexts.get(k),
+        )
+        prepared[k] = json.dumps(payload, ensure_ascii=False, allow_nan=False)
     password = read_password(settings.password_file)
     conninfo = {
         "host": settings.host,
@@ -267,38 +352,16 @@ def publish_models(
     with psycopg.connect(**conninfo, autocommit=False) as conn:
         try:
             with conn.cursor() as cursor:
-                prepared: dict[int, tuple[dict[str, Any], list[tuple[date, dict[str, Any]]]]] = {}
-                for k in sorted(models):
-                    summary, states = models[k]
-                    if summary.get("k") != k or summary.get("as_of_date") != as_of_date.isoformat():
-                        raise ValueError(f"K={k} summary identity does not match publication date")
-                    records = make_records(summary, states, as_of_date)
-                    prepared[k] = (summary, records)
                 # Both upserts share this transaction; either both active rows
                 # advance to the new Gold generation or neither one does.
-                for k in sorted(models):
-                    _, records = prepared[k]
+                for k, payload in prepared.items():
                     insert = insert_template.format(_id(schema), _id(f"k{k}"))
-                    cursor.executemany(
-                        insert,
-                        [
-                            (record[0], json.dumps(record[1], ensure_ascii=False, allow_nan=False))
-                            for record in records
-                        ],
-                    )
+                    cursor.executemany(insert, [(as_of_date, payload)])
                 observed_publication_times = []
                 expected_midnight = datetime.combine(as_of_date, datetime.min.time(), UTC)
                 for k in (4, 5):
-                    _, records = prepared[k]
-                    _, expected_payload = records[0]
                     verify = verify_template.format(_id(schema), _id(f"k{k}"))
-                    cursor.execute(
-                        verify,
-                        (
-                            json.dumps(expected_payload, ensure_ascii=False, allow_nan=False),
-                            as_of_date,
-                        ),
-                    )
+                    cursor.execute(verify, (prepared[k], as_of_date))
                     found = cursor.fetchall()
                     if (
                         len(found) != 1

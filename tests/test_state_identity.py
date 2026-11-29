@@ -308,7 +308,7 @@ def test_maps_epoch_resolved_from_bound_policy_and_verified_reference(k, tmp_pat
         "estimate_manifest_reference",
         lambda *_: {"gold_estimate_manifest_sha256": MANIFEST_HASH},
     )
-    monkeypatch.setattr(medallion, "load_existing_estimate", lambda *_: (anchor, None))
+    monkeypatch.setattr(medallion, "load_verified_model_estimate", lambda *_: (anchor, None))
     row = {
         "k": k,
         "namespace": f"k{k}",
