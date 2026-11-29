@@ -71,7 +71,7 @@ The default root is `./lake`. Set `XDL_MEDALLION_ROOT` to the Xetra loader's con
 
 ## PostgreSQL schema
 
-The migrations create one schema and two tables. Apply them in order using an administrator role that owns the database objects:
+The migrations create one schema and two tables in the `regime_engine` database. For an empty installation, apply migrations 001–008 in order as the administrator who owns the database objects.
 
 ```bash
 docker exec -i quant-postgres psql -U postgres -d regime_engine -v ON_ERROR_STOP=1 < migrations/001_regime_engine.sql
@@ -81,18 +81,23 @@ docker exec -i quant-postgres psql -U postgres -d regime_engine -v ON_ERROR_STOP
 docker exec -i quant-postgres psql -U postgres -d regime_engine -v ON_ERROR_STOP=1 < migrations/005_summary_only_publication.sql
 docker exec -i quant-postgres psql -U postgres -d regime_engine -v ON_ERROR_STOP=1 < migrations/006_compact_summary_table.sql
 docker exec -i quant-postgres psql -U postgres -d regime_engine -v ON_ERROR_STOP=1 < migrations/007_date_keyed_summary_tables.sql
+docker exec -i quant-postgres psql -U postgres -d regime_engine -v ON_ERROR_STOP=1 < migrations/008_local_summary_ids.sql
 ```
 
-For an existing installation with legacy state rows in the active tables, run the verified summary migration after migrations 001–004:
+For an existing installation with legacy or compact estimate-keyed tables, run the verified summary migration after migrations 001–004.
 
 ```bash
 .venv/bin/python -m regime_engine.migration_cli                 # read-only checksum-verified preflight
 .venv/bin/python -m regime_engine.migration_cli --apply          # archive, select, and atomically apply
 ```
 
-The migration validates every existing K4/K5 row against checksum-verified Gold before selecting the latest complete verified pair per date. Inconsistent pairs or tied latest pairs fail closed. Its read-only PostgreSQL connection sets `statement_timeout=0` through connection startup options, scoped to that connection only, and streams large result sets; role and server settings are unchanged. Before applying, it writes and restore-verifies a private gzip JSONL snapshot of every exact pre-migration PostgreSQL row under `~/.local/share/regime-engine/postgres-archive/`, outside PostgreSQL. Gold identity and hashes remain in Gold and the private archive. Apply is transactional and idempotent. Migration 007 leaves exactly three active columns: `as_of_date TIMESTAMPTZ` at UTC midnight, `payload JSONB`, and `published_at TIMESTAMPTZ`; the date is the primary key. No `estimate_id`, `estimate_ids`, `record_sha256`, or `record_type` key appears in the active payload. Inference count and hash constraints remain enforced. For an empty installation, apply migrations 001–007 in order. For an existing installation, use the read-only preflight followed by `migration_cli --apply`; the CLI selects pairs and applies the final schema without separately running migration 007.
+The migration validates every existing K4/K5 row against checksum-verified Gold before selecting the latest complete verified pair per date. Inconsistent pairs or tied latest pairs fail closed. Its read-only PostgreSQL connection sets `statement_timeout=0` through connection startup options, scoped to that connection only, and streams large result sets; role and server settings are unchanged. Before applying, it writes and restore-verifies a private gzip JSONL snapshot of every exact pre-migration PostgreSQL row under `~/.local/share/regime-engine/postgres-archive/`, outside PostgreSQL. Gold identity and hashes remain in Gold and the private archive. The CLI applies the migration 007 layout directly. Migration 007 introduced UTC-midnight `as_of_date TIMESTAMPTZ` as the primary key alongside `payload JSONB` and `published_at TIMESTAMPTZ`.
 
-The admin owns the database, destination schema, and tables. The runtime `regime_writer` role receives database `CONNECT`, schema `USAGE`, and table `SELECT, INSERT, UPDATE` for date-keyed upserts; it cannot create or alter database objects or temporary objects. Each active table stores one summary row per cutoff with exactly `as_of_date`, `payload`, and `published_at`; `as_of_date` is its primary key. The database contains no archived state-row tables or estimate identity/hash metadata. The nested inference keeps its count and SHA-256, with matching database integrity constraints. K4 and K5 are replaced together in one transaction per cutoff, so a failure restores both previous rows.
+Once both tables have the migration 007 layout, apply only migration 008. It locks and upgrades both tables in one transaction, assigns IDs to existing rows, and preserves their cutoffs, payloads, and publication timestamps. Rerunning 008 verifies the resulting schema, and a mixed 007/008 layout is rejected. The summary migration CLI can verify either complete layout.
+
+Each active table has its own `id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY`. The independent sequences increment by one and can have gaps after upserts or rollbacks. IDs have no cross-table or chronological meaning, and there are no foreign keys. The `as_of_date` column remains unique and constrained to UTC midnight. The runtime `regime_writer` role has database `CONNECT`, schema `USAGE`, and table `SELECT, INSERT, UPDATE`. Migration 008 grants it `SELECT` on the two identity sequences so CLI verification can inspect their positions. `SELECT` does not grant sequence `USAGE` or `nextval`. The publisher upserts on `as_of_date`, preserving the existing ID while replacing the payload and publication timestamp. It writes K4 and K5 in one transaction per cutoff.
+
+The database contains no archived state-row tables. Active payloads omit `estimate_id`, `estimate_ids`, `record_sha256`, and `record_type`. The nested inference keeps its count and SHA-256, with matching database integrity constraints.
 
 ## Schedule and logs
 
