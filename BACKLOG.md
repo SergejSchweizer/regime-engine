@@ -1,6 +1,6 @@
 # Regime Engine — Compute-Only Backlog
 
-Status: RE-001 through RE-011 are deployed; implementation, acceptance tests, full Tuesday backfill, and PostgreSQL/Gold population audits are complete. Sequential K4/K5 cron entries are active. RE-013 through RE-018 are proposed, unimplemented PRs for persistent state identity and English regime labels.
+Status: RE-001 through RE-011 are deployed; implementation, acceptance tests, full Tuesday backfill, and PostgreSQL/Gold population audits are complete. Sequential K4/K5 cron entries are active. RE-012, RE-014, RE-015 and RE-016 are implemented; RE-013 remains pending approved anchors, and RE-017 and RE-018 remain in progress for persistent state identity and English regime labels.
 Scope: point-in-time estimates for every Tuesday starting 2010-01-05, K=4 and K=5 with fixed local feature lists, expanding windows ending at each `available_at` cutoff, Gold medallion persistence, and PostgreSQL publication. There is no model evaluation, holdout/OOS split, feature selection, model ranking, or image generation.
 
 ## 1. Target behavior
@@ -175,15 +175,17 @@ The pinned sample study uses two eight-week windows and simulated historical app
 
 Identity persistence and strict verified-reference handling are implemented; live labeling remains dependent on orchestration and a reviewed policy.
 
-### RE-017 — PR: Orchestration, retry and identity-aware scheduling — planned
+### RE-017 — PR: Orchestration, retry and identity-aware scheduling — implemented; activation pending
 
 **Depends on:** RE-013, RE-014 and RE-016. Integrate the effective policy into compute, estimate and paired-run identity, Gold reuse, publication, and `--compute_missing_only`; retain existing sequential Tuesday cron commands and CPU limits.
 
 **Acceptance:**
 
-- [ ] An activated cutoff cannot be skipped on the basis of a legacy or wrong-policy payload; unchanged model/input/policy retries are idempotent, while a changed effective policy cannot silently reuse an incompatible result.
-- [ ] Test K4/K5 in both execution orders, interrupted Gold-only retry, database outage and paired rollback, concurrent execution, and out-of-order backfill. Future inputs and future policies cannot change an earlier cutoff's selected policy or mapping.
-- [ ] DEBUG logs capture policy selection, match outcomes and errors without credentials; no images, OOS evaluation or extra state records are created by weekly jobs.
+- [x] An activated cutoff cannot be skipped on the basis of a legacy or wrong-policy payload; unchanged model/input/policy retries are idempotent, while a changed effective policy cannot silently reuse an incompatible result.
+- [x] Test K4/K5 in both execution orders, interrupted Gold-only retry, database outage and paired rollback, concurrent execution, and out-of-order backfill. Future inputs and future policies cannot change an earlier cutoff's selected policy or mapping.
+- [x] DEBUG logs capture policy selection, match outcomes and errors without credentials; no images, OOS evaluation or extra state records are created by weekly jobs.
+
+Policy-aware skip, retry, pairing and receipt recovery are implemented. No identity policy is activated until a reviewed rollout.
 
 ### RE-018 — PR: Reviewed rollout and operational documentation — planned
 

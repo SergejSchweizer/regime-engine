@@ -5,10 +5,14 @@ import importlib.metadata
 import json
 import logging
 import os
+import re
 import sys
 import tempfile
 import time
 import uuid
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -16,17 +20,21 @@ from typing import Any
 import hmmlearn
 import numpy as np
 import pandas as pd
+import psycopg
 import scipy
 import sklearn
 
-from .config import Settings
+from .config import Settings, read_password
 from .dates import exclusive_cutoff, validate_closed_tuesday
+from .identity_policy import IdentityEpoch, IdentityPolicyRegistry, ReferenceEvidence
 from .locking import compute_lock
 from .medallion import (
+    StateIdentityContext,
     clear_uncommitted_estimate,
     content_sha256,
     load_bronze_snapshot,
     load_existing_estimate,
+    load_verified_model_estimate,
     reconcile_gold_run_manifest,
     register_estimate_in_run,
     state_frame,
@@ -44,6 +52,187 @@ from .source import (
     pivot_complete_features,
     snapshot_as_of,
 )
+from .state_identity import map_state_identity
+
+PAIR_KS = (4, 5)
+IDENTITY_PAIR_KEY = "state_identity_effective_digests"
+
+
+@dataclass(frozen=True)
+class _CutoffIdentity:
+    epochs: dict[int, IdentityEpoch]
+    references: dict[int, dict[str, Any]]
+
+    @property
+    def digests(self) -> list[str | None] | None:
+        if not self.epochs:
+            return None
+        return [self.epochs[k].effective_digest if k in self.epochs else None for k in PAIR_KS]
+
+    def pin(self, k: int) -> dict[str, str | None]:
+        epoch = self.epochs.get(k)
+        return {
+            "effective_digest": epoch.effective_digest if epoch else None,
+            "reference_manifest_sha256": epoch.manifest_sha256 if epoch else None,
+        }
+
+    def load_options(self, k: int) -> dict[str, Any]:
+        if not self.epochs:
+            return {}
+        return {"expected_state_identity": self.pin(k), **self.context_options(k)}
+
+    def context_options(self, k: int) -> dict[str, Any]:
+        if k not in self.epochs:
+            return {}
+        return {"state_identity_context": (self.epochs[k], self.references[k])}
+
+    def pair_context_options(self) -> dict[str, dict[int, StateIdentityContext]]:
+        if not self.epochs:
+            return {}
+        return {
+            "state_identity_context_by_k": {
+                k: (epoch, self.references[k]) for k, epoch in self.epochs.items()
+            }
+        }
+
+    def publish_options(self) -> dict[str, Any]:
+        if not self.epochs:
+            return {}
+        return {
+            "expected_state_identity_by_k": {k: self.pin(k) for k in PAIR_KS},
+            **self.pair_context_options(),
+        }
+
+    def build(self, summary: dict[str, Any], logger: logging.Logger) -> dict[str, Any]:
+        k = summary["k"]
+        mapping = map_state_identity(summary, self.epochs.get(k), self.references.get(k))
+        logger.debug(
+            "state_identity_outcomes as_of_date=%s k=%d outcomes=%s",
+            summary["as_of_date"],
+            k,
+            dict(Counter(state["status"] for state in mapping["states"])),
+        )
+        return mapping
+
+
+def _load_identity_resolver(
+    settings: Settings, feature_policy: FeaturePolicy, logger: logging.Logger
+) -> Callable[[date], _CutoffIdentity]:
+    path = settings.identity_policy_path
+    if path is None:
+        raise ValueError("Identity policy registry path is required")
+    gold_by_pin: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def verify(evidence: ReferenceEvidence) -> bool:
+        # Keep the verified summary from the registry's reference verification so
+        # mapping uses the same bytes, with no second read of the selected anchor.
+        pin = (evidence.estimate_id, evidence.manifest_sha256)
+        summary = gold_by_pin.get(pin)
+        if summary is None:
+            loaded = load_verified_model_estimate(
+                settings.medallion_dir,
+                evidence.estimate_id,
+                {"estimate_id": evidence.estimate_id},
+            )
+            if loaded is None:
+                return False
+            summary = loaded[0]
+        if (
+            summary["k"] != evidence.k
+            or tuple(summary["feature_names"]) != evidence.features
+            or summary["feature_tuple_sha256"] != evidence.feature_tuple_sha256
+            or summary.get("feature_policy_sha256") != feature_policy.source_sha256
+            or exclusive_cutoff(date.fromisoformat(summary["as_of_date"])) != evidence.cutoff_utc
+            or summary["gold_estimate_manifest_sha256"] != evidence.manifest_sha256
+        ):
+            return False
+        gold_by_pin[pin] = summary
+        return True
+
+    registry = IdentityPolicyRegistry.load(path, verifier=verify)
+
+    def resolve(as_of_date: date) -> _CutoffIdentity:
+        cutoff = exclusive_cutoff(as_of_date)
+        epochs = {}
+        for k in PAIR_KS:
+            epoch = registry.resolve(k, cutoff)
+            logger.debug(
+                "state_identity_selected as_of_date=%s k=%d policy_id=%s digest=%s",
+                as_of_date,
+                k,
+                epoch.policy_id if epoch else None,
+                epoch.effective_digest if epoch else None,
+            )
+            if epoch:
+                epochs[k] = epoch
+        return _CutoffIdentity(
+            epochs,
+            {
+                k: gold_by_pin[epoch.reference_estimate_id, epoch.manifest_sha256]
+                for k, epoch in epochs.items()
+            },
+        )
+
+    return resolve
+
+
+def _identity_resolver(
+    settings: Settings, feature_policy: FeaturePolicy, logger: logging.Logger
+) -> Callable[[date], _CutoffIdentity] | None:
+    if getattr(settings, "identity_policy_path", None) is None:
+        return None
+    return _load_identity_resolver(settings, feature_policy, logger)
+
+
+def _require_no_policy_when_unpinned(summary: dict[str, Any], identity: _CutoffIdentity) -> None:
+    if not identity.epochs and summary.get("state_identity", {}).get("policy") is not None:
+        raise RuntimeError("Gold estimate has state identity policy where none is effective")
+
+
+def _identity_write_options(
+    identity: _CutoffIdentity, k: int, logger: logging.Logger
+) -> dict[str, Any]:
+    if not identity.epochs:
+        return {}
+    options: dict[str, Any] = {
+        "state_identity_by_k": {k: lambda summary: identity.build(summary, logger)},
+        "expected_state_identity_by_k": {k: identity.pin(k)},
+    }
+    if k in identity.epochs:
+        options["state_identity_context_by_k"] = {k: (identity.epochs[k], identity.references[k])}
+    return options
+
+
+def _contains_database_error(exc: BaseException) -> bool:
+    pending = [exc]
+    seen: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, psycopg.Error):
+            return True
+        if current.__cause__ is not None:
+            pending.append(current.__cause__)
+        if current.__context__ is not None:
+            pending.append(current.__context__)
+        if isinstance(current, BaseExceptionGroup):
+            pending.extend(current.exceptions)
+    return False
+
+
+def _error_detail(exc: Exception) -> str:
+    if _contains_database_error(exc):
+        return type(exc).__name__
+    return f"{type(exc).__name__}: {exc}"
+
+
+def _log_exception(logger: logging.Logger, message: str, exc: Exception, *args: Any) -> None:
+    if _contains_database_error(exc):
+        logger.error("%s error_type=%s", message % args, type(exc).__name__)
+    else:
+        logger.exception(message, *args)
 
 
 def _code_sha256() -> str:
@@ -109,14 +298,24 @@ def _snapshot_run_id(source_sha256: str, as_of_date: date, source_relation: str)
     ).hexdigest()
 
 
-def _active_snapshot_path(settings: Settings) -> Path:
-    return (
+def _active_snapshot_path(settings: Settings, end_date: date | None = None) -> Path:
+    primary = (
         settings.medallion_dir
         / "bronze"
         / "_metadata"
         / "regime_engine"
         / "active_source_snapshot.json"
     )
+    if end_date is None:
+        return primary
+    historical = primary.with_name(f"active_source_snapshot_{end_date.isoformat()}.json")
+    if historical.is_file():
+        return historical
+    if primary.is_file():
+        pointer = json.loads(primary.read_text(encoding="utf-8"))
+        if date.fromisoformat(pointer["as_of_date"]) > end_date:
+            return historical
+    return primary
 
 
 def _write_active_snapshot(path: Path, metadata: dict[str, Any]) -> None:
@@ -140,8 +339,9 @@ def _mark_active_snapshot_pass_complete(
     end_date: date,
     selected_k: int | None,
     logger: logging.Logger,
+    partner_pending: bool = False,
 ) -> None:
-    pointer_path = _active_snapshot_path(settings)
+    pointer_path = _active_snapshot_path(settings, end_date)
     if not pointer_path.is_file():
         return
     pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
@@ -177,7 +377,9 @@ def _mark_active_snapshot_pass_complete(
                 snapshot_run_id,
             )
             return
-    completed = {int(k) for k in pointer.get("completed_ks", [])}
+    # A complementary pass can find a newly effective policy and leave a new
+    # estimate staged. Keep the source vintage for the remaining partner.
+    completed = set() if partner_pending else {int(k) for k in pointer.get("completed_ks", [])}
     completed.update((4, 5) if selected_k is None else (selected_k,))
     if completed.issuperset({4, 5}):
         pointer_path.unlink()
@@ -198,8 +400,9 @@ def _mark_active_snapshot_pass_failed(
     snapshot_run_id: str,
     selected_k: int | None,
     logger: logging.Logger,
+    end_date: date,
 ) -> None:
-    pointer_path = _active_snapshot_path(settings)
+    pointer_path = _active_snapshot_path(settings, end_date)
     if not pointer_path.is_file():
         return
     pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
@@ -225,7 +428,8 @@ def _load_or_create_backfill_snapshot(
     logger: logging.Logger,
 ) -> tuple[date, SourceSnapshot, str | None, str]:
     """Share one checksum-verified source vintage across the scheduled K4/K5 pair."""
-    pointer_path = _active_snapshot_path(settings)
+    pointer_path = _active_snapshot_path(settings, requested_end_date)
+    stale_pointer = None
     if pointer_path.is_file():
         pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
         snapshot_run_id = str(pointer["snapshot_run_id"])
@@ -250,6 +454,7 @@ def _load_or_create_backfill_snapshot(
                     _write_active_snapshot(pointer_path, pointer)
             return snapshot_date, snapshot, snapshot_run_id, source_sha256
         else:
+            stale_pointer = pointer
             logger.warning(
                 "active_source_snapshot_is_stale snapshot_as_of_date=%s requested_end_date=%s; "
                 "refreshing source to ensure the requested tail is processed",
@@ -277,6 +482,10 @@ def _load_or_create_backfill_snapshot(
             source,
             source_sha256,
         )
+        if stale_pointer is not None:
+            previous_date = stale_pointer["as_of_date"]
+            historical = pointer_path.with_name(f"active_source_snapshot_{previous_date}.json")
+            os.replace(pointer_path, historical)
         _write_active_snapshot(
             pointer_path,
             {
@@ -300,6 +509,7 @@ def _estimate_id(
     model_config_sha256: str,
     runtime_versions: dict[str, str],
     computation_generation: str | None = None,
+    identity_digests: list[str | None] | None = None,
 ) -> str:
     identity = {
         "k": k,
@@ -313,6 +523,8 @@ def _estimate_id(
     }
     if computation_generation is not None:
         identity["computation_generation"] = computation_generation
+    if identity_digests is not None:
+        identity[IDENTITY_PAIR_KEY] = identity_digests
     return hashlib.sha256(canonical_json(identity)).hexdigest()
 
 
@@ -325,6 +537,7 @@ def _estimate_ids_for_date(
     config_sha: str,
     runtime_versions: dict[str, str],
     computation_generation: str | None = None,
+    identity_digests: list[str | None] | None = None,
 ) -> dict[int, str]:
     return {
         k: _estimate_id(
@@ -337,6 +550,7 @@ def _estimate_ids_for_date(
             config_sha,
             runtime_versions,
             computation_generation,
+            identity_digests,
         )
         for k in selected_ks
     }
@@ -401,6 +615,7 @@ def _run_one_date(
     bronze_source_sha256: str | None = None,
     force_refit: bool = False,
     computation_generation: str | None = None,
+    cutoff_identity: _CutoffIdentity | None = None,
 ) -> dict[str, Any]:
     cutoff = exclusive_cutoff(as_of_date)
     snapshot = snapshot_as_of(raw_source, cutoff)
@@ -411,20 +626,21 @@ def _run_one_date(
     feature_snapshots = _feature_source_snapshots(snapshot, policy, required_ks)
     source_sha_by_k = {k: _source_sha256(item) for k, item in feature_snapshots.items()}
     shared_estimate_source_hashes = {k: run_source_sha for k in required_ks}
-    run_id = hashlib.sha256(
-        canonical_json(
-            {
-                "as_of_date": as_of_date.isoformat(),
-                "source_sha256": run_source_sha,
-                "code_sha256": code_sha,
-                "policy_sha256": policy.source_sha256,
-                "model_config_sha256": config_sha,
-                "runtime_versions": runtime_versions,
-                "required_ks": required_ks,
-                "computation_generation": computation_generation,
-            }
-        )
-    ).hexdigest()
+    cutoff_identity = cutoff_identity or _CutoffIdentity({}, {})
+    identity_digests = cutoff_identity.digests
+    run_identity = {
+        "as_of_date": as_of_date.isoformat(),
+        "source_sha256": run_source_sha,
+        "code_sha256": code_sha,
+        "policy_sha256": policy.source_sha256,
+        "model_config_sha256": config_sha,
+        "runtime_versions": runtime_versions,
+        "required_ks": required_ks,
+        "computation_generation": computation_generation,
+    }
+    if identity_digests is not None:
+        run_identity[IDENTITY_PAIR_KEY] = identity_digests
+    run_id = hashlib.sha256(canonical_json(run_identity)).hexdigest()
     lineage = {
         "source_vintage_mode": "retrospective_current_snapshot",
         "source_vintage_note": (
@@ -461,6 +677,7 @@ def _run_one_date(
         config_sha,
         runtime_versions,
         computation_generation,
+        identity_digests,
     )
     lineage.update(
         {
@@ -473,6 +690,29 @@ def _run_one_date(
             },
         }
     )
+    if identity_digests is not None:
+        lineage[IDENTITY_PAIR_KEY] = identity_digests
+
+    def load_current_estimate(k: int) -> tuple[dict[str, Any], pd.DataFrame] | None:
+        identity = {
+            "estimate_id": estimate_ids[k],
+            "as_of_date": as_of_date.isoformat(),
+            "k": k,
+            "feature_tuple_sha256": policy.feature_sets[k].feature_tuple_sha256,
+            "feature_policy_sha256": policy.source_sha256,
+            "source_sha256": run_source_sha,
+            "code_sha256": code_sha,
+            "model_config_sha256": config_sha,
+            "computation_generation": computation_generation,
+            IDENTITY_PAIR_KEY: identity_digests,
+        }
+        loaded = load_existing_estimate(
+            settings.medallion_dir, estimate_ids[k], identity, **cutoff_identity.load_options(k)
+        )
+        if loaded is not None:
+            _require_no_policy_when_unpinned(loaded[0], cutoff_identity)
+        return loaded
+
     published_gold: dict[int, tuple[dict[str, Any], pd.DataFrame]] = {}
     if not dry_run and published_estimate_ids is not None:
         pair_ids = {estimate_ids[k] for k in required_ks}
@@ -484,19 +724,7 @@ def _run_one_date(
         for k in required_ks:
             if estimate_ids[k] not in published_estimate_ids:
                 break
-            feature_set = policy.feature_sets[k]
-            identity = {
-                "estimate_id": estimate_ids[k],
-                "as_of_date": as_of_date.isoformat(),
-                "k": k,
-                "feature_tuple_sha256": feature_set.feature_tuple_sha256,
-                "feature_policy_sha256": policy.source_sha256,
-                "source_sha256": run_source_sha,
-                "code_sha256": code_sha,
-                "model_config_sha256": config_sha,
-                "computation_generation": computation_generation,
-            }
-            cached = load_existing_estimate(settings.medallion_dir, estimate_ids[k], identity)
+            cached = load_current_estimate(k)
             if cached is None:
                 raise RuntimeError(
                     f"PostgreSQL contains published estimate {estimate_ids[k]} but its "
@@ -509,9 +737,15 @@ def _run_one_date(
             settings.destination_schema,
             as_of_date,
             published_gold,
+            **cutoff_identity.publish_options(),
         )
         for k in required_ks:
-            register_estimate_in_run(settings.medallion_dir, run_id, estimate_ids[k])
+            register_estimate_in_run(
+                settings.medallion_dir,
+                run_id,
+                estimate_ids[k],
+                **cutoff_identity.context_options(k),
+            )
         write_publication_receipt(
             settings.medallion_dir,
             run_id,
@@ -596,27 +830,17 @@ def _run_one_date(
                 raise ValueError(
                     f"Only {len(values)} complete observations are available; 504 are required"
                 )
-            identity = {
-                "estimate_id": estimate_ids[k],
-                "as_of_date": as_of_date.isoformat(),
-                "k": k,
-                "feature_tuple_sha256": feature_set.feature_tuple_sha256,
-                "feature_policy_sha256": policy.source_sha256,
-                "source_sha256": run_source_sha,
-                "code_sha256": code_sha,
-                "model_config_sha256": config_sha,
-                "computation_generation": computation_generation,
-            }
-            cached = (
-                None
-                if dry_run or force_refit
-                else load_existing_estimate(settings.medallion_dir, estimate_ids[k], identity)
-            )
+            cached = None if dry_run or force_refit else load_current_estimate(k)
             if cached:
                 summary, states = cached
                 completed[k] = (summary, states)
                 cache_hits += 1
-                register_estimate_in_run(settings.medallion_dir, run_id, estimate_ids[k])
+                register_estimate_in_run(
+                    settings.medallion_dir,
+                    run_id,
+                    estimate_ids[k],
+                    **cutoff_identity.context_options(k),
+                )
                 logger.info(
                     "estimate_resumed as_of_date=%s k=%d estimate_id=%s rows=%d",
                     as_of_date,
@@ -660,6 +884,7 @@ def _run_one_date(
                     lineage,
                     model_artifacts,
                     persist_bronze=False,
+                    **_identity_write_options(cutoff_identity, k, logger),
                 )
                 summary = summaries[k]
             completed[k] = (summary, states)
@@ -682,34 +907,29 @@ def _run_one_date(
                     json.dumps(seed_result, sort_keys=True),
                 )
         except Exception as exc:
-            failures[k] = f"{type(exc).__name__}: {exc}"
-            logger.exception("point_in_time_model_failed as_of_date=%s k=%d", as_of_date, k)
+            failures[k] = _error_detail(exc)
+            _log_exception(
+                logger, "point_in_time_model_failed as_of_date=%s k=%d", exc, as_of_date, k
+            )
 
     pending_ks: list[int] = []
     if not dry_run:
         for k in required_ks:
             if k in completed or k in failures:
                 continue
-            feature_set = policy.feature_sets[k]
-            identity = {
-                "estimate_id": estimate_ids[k],
-                "as_of_date": as_of_date.isoformat(),
-                "k": k,
-                "feature_tuple_sha256": feature_set.feature_tuple_sha256,
-                "feature_policy_sha256": policy.source_sha256,
-                "source_sha256": run_source_sha,
-                "code_sha256": code_sha,
-                "model_config_sha256": config_sha,
-                "computation_generation": computation_generation,
-            }
             try:
-                cached = load_existing_estimate(settings.medallion_dir, estimate_ids[k], identity)
+                cached = load_current_estimate(k)
                 if cached is None:
                     pending_ks.append(k)
                     continue
                 completed[k] = cached
                 cache_hits += 1
-                register_estimate_in_run(settings.medallion_dir, run_id, estimate_ids[k])
+                register_estimate_in_run(
+                    settings.medallion_dir,
+                    run_id,
+                    estimate_ids[k],
+                    **cutoff_identity.context_options(k),
+                )
                 logger.info(
                     "partner_estimate_resumed as_of_date=%s k=%d estimate_id=%s",
                     as_of_date,
@@ -717,8 +937,10 @@ def _run_one_date(
                     estimate_ids[k],
                 )
             except Exception as exc:
-                failures[k] = f"{type(exc).__name__}: {exc}"
-                logger.exception("partner_estimate_invalid as_of_date=%s k=%d", as_of_date, k)
+                failures[k] = _error_detail(exc)
+                _log_exception(
+                    logger, "partner_estimate_invalid as_of_date=%s k=%d", exc, as_of_date, k
+                )
 
     if failures:
         status = "partial"
@@ -749,19 +971,7 @@ def _run_one_date(
         try:
             verified_completed: dict[int, tuple[dict[str, Any], pd.DataFrame]] = {}
             for k in required_ks:
-                feature_set = policy.feature_sets[k]
-                identity = {
-                    "estimate_id": estimate_ids[k],
-                    "as_of_date": as_of_date.isoformat(),
-                    "k": k,
-                    "feature_tuple_sha256": feature_set.feature_tuple_sha256,
-                    "feature_policy_sha256": policy.source_sha256,
-                    "source_sha256": run_source_sha,
-                    "code_sha256": code_sha,
-                    "model_config_sha256": config_sha,
-                    "computation_generation": computation_generation,
-                }
-                verified = load_existing_estimate(settings.medallion_dir, estimate_ids[k], identity)
+                verified = load_current_estimate(k)
                 if verified is None:
                     raise RuntimeError(
                         f"Gold estimate {estimate_ids[k]} failed verification before publication"
@@ -773,6 +983,7 @@ def _run_one_date(
                 settings.destination_schema,
                 as_of_date,
                 completed,
+                **cutoff_identity.publish_options(),
             )
             published = True
             receipt = {
@@ -801,7 +1012,7 @@ def _run_one_date(
             write_publication_receipt(
                 settings.medallion_dir,
                 run_id,
-                {"status": "publication_failed", "error": f"{type(exc).__name__}: {exc}"},
+                {"status": "publication_failed", "error": _error_detail(exc)},
             )
             write_run_status(
                 settings.medallion_dir,
@@ -810,7 +1021,7 @@ def _run_one_date(
                 required_ks,
                 sorted(completed),
                 "publication_failed",
-                {"database": f"{type(exc).__name__}: {exc}"},
+                {"database": _error_detail(exc)},
                 lineage,
             )
             raise
@@ -851,6 +1062,8 @@ def _run_compute_locked(
     logger = logger or logging.getLogger("regime_engine")
     validate_closed_tuesday(as_of_date)
     policy = load_feature_policy(settings.policy_path)
+    resolve_identity = _identity_resolver(settings, policy, logger)
+    cutoff_identity = resolve_identity(as_of_date) if resolve_identity else None
     required_ks = (4, 5)
     latest_cutoff = exclusive_cutoff(as_of_date)
     feature_union = tuple(
@@ -891,6 +1104,7 @@ def _run_compute_locked(
         published_ids,
         bronze_snapshot_run_id=bronze_run_id,
         bronze_source_sha256=source_sha256,
+        cutoff_identity=cutoff_identity,
     )
 
 
@@ -912,7 +1126,7 @@ def compare_estimates(
 
     loaded: dict[str, dict[str, Any]] = {}
     for estimate_id in (current_estimate_id, reference_estimate_id):
-        estimate = load_existing_estimate(
+        estimate = load_verified_model_estimate(
             settings.medallion_dir, estimate_id, {"estimate_id": estimate_id}
         )
         if estimate is None:
@@ -959,6 +1173,7 @@ def retry_publication(
     with compute_lock(settings.medallion_dir):
         run_metadata = json.loads(run_path.read_text(encoding="utf-8"))
         as_of_date = date.fromisoformat(run_metadata["as_of_date"])
+        validate_closed_tuesday(as_of_date)
         expected_ids = run_metadata.get("estimate_ids", {})
         if (
             run_metadata.get("run_id") != run_id
@@ -975,6 +1190,12 @@ def retry_publication(
         ):
             raise RuntimeError(f"Run {run_id} has inconsistent source or estimate lineage")
         lineage.update(source_sha256=source_sha256, estimate_ids=expected_ids)
+        cutoff_identity = _CutoffIdentity({}, {})
+        if getattr(settings, "identity_policy_path", None) is not None:
+            feature_policy = load_feature_policy(settings.policy_path)
+            cutoff_identity = _load_identity_resolver(settings, feature_policy, logger)(as_of_date)
+        if lineage.get(IDENTITY_PAIR_KEY) != cutoff_identity.digests:
+            raise RuntimeError(f"Run {run_id} does not match the effective state identity policies")
 
         def load_pair() -> dict[int, tuple[dict[str, Any], pd.DataFrame]]:
             models = {}
@@ -991,22 +1212,41 @@ def retry_publication(
                     "feature_policy_sha256": lineage.get("feature_policy_sha256"),
                     "code_sha256": lineage.get("code_sha256"),
                     "model_config_sha256": lineage.get("model_config_sha256"),
+                    "computation_generation": lineage.get("computation_generation"),
+                    IDENTITY_PAIR_KEY: cutoff_identity.digests,
                 }
+                required_identity = {
+                    key: value for key, value in identity.items() if value is not None
+                }
+                if "computation_generation" in lineage:
+                    required_identity["computation_generation"] = lineage["computation_generation"]
                 loaded = load_existing_estimate(
                     settings.medallion_dir,
                     estimate_id,
-                    {key: value for key, value in identity.items() if value is not None},
+                    required_identity,
                     legacy_summary_source_sha256=lineage.get("source_sha256_by_k", {}).get(str(k)),
+                    **cutoff_identity.load_options(k),
                 )
                 if loaded is None:
                     raise RuntimeError(f"Gold estimate {estimate_id} is missing")
+                _require_no_policy_when_unpinned(loaded[0], cutoff_identity)
+                if "estimate_ids" in loaded[0] and loaded[0]["estimate_ids"] != expected_ids:
+                    raise RuntimeError(f"Gold estimate {estimate_id} has inconsistent partner IDs")
                 models[k] = loaded
             return models
 
         models = load_pair()
-        if reconcile_gold_run_manifest(settings.medallion_dir, run_id, models):
+        if reconcile_gold_run_manifest(
+            settings.medallion_dir, run_id, models, **cutoff_identity.pair_context_options()
+        ):
             models = load_pair()
-        publish_models(settings.destination, settings.destination_schema, as_of_date, models)
+        publish_models(
+            settings.destination,
+            settings.destination_schema,
+            as_of_date,
+            models,
+            **cutoff_identity.publish_options(),
+        )
         write_publication_receipt(
             settings.medallion_dir,
             run_id,
@@ -1040,6 +1280,163 @@ def retry_publication(
     }
 
 
+def _repair_published_run_metadata(
+    settings: Settings, as_of_date: date, cutoff_identity: _CutoffIdentity
+) -> None:
+    """Verify and repair metadata for the pair currently published in PostgreSQL."""
+    from .publisher import _canonical_json, _decode_jsonb, _id, make_records
+
+    catalog = settings.medallion_dir / "gold" / "_metadata" / "regime_engine"
+    rows = None
+    active_ids = None
+    matched_active = False
+    for path in catalog.glob("run_id=*/run.json"):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        if not isinstance(record, dict) or record.get("as_of_date") != as_of_date.isoformat():
+            continue
+        ids = record.get("estimate_ids")
+        if not isinstance(ids, dict) or set(ids) != {"4", "5"}:
+            continue
+
+        if rows is None:
+            destination = settings.destination
+            with psycopg.connect(
+                host=destination.host,
+                port=destination.port,
+                dbname=destination.database,
+                user=destination.user,
+                password=read_password(destination.password_file),
+                sslmode="disable",
+                connect_timeout=10,
+                application_name="regime-engine-receipt-repair",
+                autocommit=True,
+            ) as conn:
+                rows = {}
+                active_ids = {}
+                for k in PAIR_KS:
+                    found = conn.execute(
+                        psycopg.sql.SQL(
+                            "SELECT payload::text, published_at FROM {}.{} "
+                            "WHERE as_of_date=(%s::date::timestamp AT TIME ZONE 'UTC')"
+                        ).format(_id(settings.destination_schema), _id(f"k{k}")),
+                        (as_of_date,),
+                    ).fetchall()
+                    if len(found) != 1 or found[0][1] is None:
+                        raise RuntimeError("Published pair changed during receipt reconciliation")
+                    payload = _decode_jsonb(found[0][0])
+                    if not isinstance(payload, dict):
+                        raise RuntimeError(
+                            "Published pair has invalid payload during reconciliation"
+                        )
+                    match = re.search(
+                        r"estimate_id=([^/]+)", str(payload.get("gold_estimate_manifest_path"))
+                    )
+                    if match is None:
+                        raise RuntimeError(
+                            "Published pair has invalid Gold reference during reconciliation"
+                        )
+                    active_ids[str(k)] = match.group(1)
+                    rows[k] = (payload, found[0][1])
+            if rows[4][1] != rows[5][1]:
+                raise RuntimeError("Published pair changed during receipt reconciliation")
+        if ids != active_ids:
+            continue
+        matched_active = True
+
+        lineage = record.get("lineage")
+        run_id = path.parent.name.removeprefix("run_id=")
+        if (
+            record.get("run_id") != run_id
+            or not isinstance(lineage, dict)
+            or len(set(ids.values())) != 2
+            or lineage.get("estimate_ids", ids) != ids
+            or lineage.get(IDENTITY_PAIR_KEY) != cutoff_identity.digests
+            or set(record.get("completed_ks", [4, 5])) != {4, 5}
+            or not record.get("source_sha256")
+            or lineage.get("source_sha256", record["source_sha256"]) != record["source_sha256"]
+        ):
+            raise RuntimeError(f"Published run {run_id} has inconsistent lineage")
+
+        receipt_path = path.parent / "publication.json"
+        try:
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        except FileNotFoundError, ValueError:
+            receipt = {}
+        if (
+            record.get("status") == "published"
+            and isinstance(receipt, dict)
+            and receipt.get("status") == "published"
+            and receipt.get("estimate_ids") == ids
+        ):
+            continue
+
+        payloads = {}
+        for k in PAIR_KS:
+            expected = {
+                "estimate_id": ids[str(k)],
+                "as_of_date": as_of_date.isoformat(),
+                "k": k,
+                IDENTITY_PAIR_KEY: cutoff_identity.digests,
+            }
+            if "computation_generation" in lineage:
+                expected["computation_generation"] = lineage["computation_generation"]
+            for key in ("feature_policy_sha256", "code_sha256", "model_config_sha256"):
+                if lineage.get(key) is not None:
+                    expected[key] = lineage[key]
+            tuple_hash = lineage.get("feature_tuple_sha256_by_k", {}).get(str(k))
+            if tuple_hash is not None:
+                expected["feature_tuple_sha256"] = tuple_hash
+            loaded = load_existing_estimate(
+                settings.medallion_dir, ids[str(k)], expected, **cutoff_identity.load_options(k)
+            )
+            if loaded is None or loaded[0].get("estimate_ids", ids) != ids:
+                raise RuntimeError(f"Published run {run_id} has inconsistent Gold estimates")
+            source_hashes = lineage.get("source_sha256_by_k", {})
+            if loaded[0].get("source_sha256") not in (
+                record["source_sha256"],
+                source_hashes.get(str(k)),
+            ):
+                raise RuntimeError(f"Published run {run_id} has inconsistent Gold source")
+            _require_no_policy_when_unpinned(loaded[0], cutoff_identity)
+            [(_, payload)] = make_records(
+                *loaded,
+                as_of_date,
+                expected_state_identity=cutoff_identity.pin(k) if cutoff_identity.epochs else None,
+                **cutoff_identity.context_options(k),
+            )
+            payloads[k] = payload
+        if any(_canonical_json(rows[k][0]) != _canonical_json(payloads[k]) for k in PAIR_KS):
+            raise RuntimeError(f"Published run {run_id} differs from its Gold estimates")
+        write_publication_receipt(
+            settings.medallion_dir,
+            run_id,
+            {
+                "status": "published",
+                "as_of_date": as_of_date.isoformat(),
+                "estimate_ids": ids,
+                "rows_per_table": {"4": 1, "5": 1},
+                "reconciled_from_database_and_gold": True,
+            },
+            preserve_previous=True,
+        )
+        write_run_status(
+            settings.medallion_dir,
+            run_id,
+            as_of_date,
+            PAIR_KS,
+            list(PAIR_KS),
+            "published",
+            {},
+            lineage,
+            preserve_previous=True,
+        )
+    if rows is not None and not matched_active:
+        raise RuntimeError("Published pair has no matching run during receipt reconciliation")
+
+
 def _run_tuesday_backfill_locked(
     settings: Settings,
     start_date: date,
@@ -1062,15 +1459,37 @@ def _run_tuesday_backfill_locked(
         raise ValueError("Backfill start date must not follow end date")
     if last_only and start_date != end_date:
         raise ValueError("Last-only mode requires a single latest cutoff")
+    policy = None
+    resolve_identity = None
+    latest_identity = None
+    if getattr(settings, "identity_policy_path", None) is not None:
+        policy = load_feature_policy(settings.policy_path)
+        resolve_identity = _load_identity_resolver(settings, policy, logger)
+        if last_only:
+            latest_identity = resolve_identity(end_date)
     if last_only and not dry_run:
         from .publisher import has_verified_published_pair
 
-        if has_verified_published_pair(
-            settings.destination,
-            settings.destination_schema,
-            end_date,
-            settings.medallion_dir,
-        ):
+        skip_options = latest_identity.publish_options() if latest_identity is not None else {}
+        try:
+            already_published = has_verified_published_pair(
+                settings.destination,
+                settings.destination_schema,
+                end_date,
+                settings.medallion_dir,
+                **skip_options,
+            )
+        except psycopg.OperationalError as exc:
+            logger.warning(
+                "last_only_publication_check_failed as_of_date=%s error_type=%s",
+                end_date,
+                type(exc).__name__,
+            )
+            already_published = False
+        if already_published:
+            _repair_published_run_metadata(
+                settings, end_date, latest_identity or _CutoffIdentity({}, {})
+            )
             logger.info("last_only_cutoff_already_published_and_verified as_of_date=%s", end_date)
             return {
                 "start_date": start_date.isoformat(),
@@ -1086,7 +1505,8 @@ def _run_tuesday_backfill_locked(
                 "failures": [],
                 "skipped": True,
             }
-    policy = load_feature_policy(settings.policy_path)
+    if policy is None:
+        policy = load_feature_policy(settings.policy_path)
     required_ks = (4, 5)
     features = tuple(
         dict.fromkeys(name for k in required_ks for name in policy.feature_sets[k].features)
@@ -1111,7 +1531,7 @@ def _run_tuesday_backfill_locked(
     if not last_only:
         computation_generation = uuid.uuid4().hex
         if not dry_run and bronze_snapshot_run_id:
-            pointer_path = _active_snapshot_path(settings)
+            pointer_path = _active_snapshot_path(settings, end_date)
             if pointer_path.is_file():
                 pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
                 if pointer.get("snapshot_run_id") == bronze_snapshot_run_id:
@@ -1158,8 +1578,8 @@ def _run_tuesday_backfill_locked(
             if point_in_time.long.empty:
                 raise ValueError("No source observations are available at this cutoff")
         except Exception as exc:
-            planning_failures[cutoff_date] = f"{type(exc).__name__}: {exc}"
-            logger.exception("backfill_planning_failed as_of_date=%s", cutoff_date)
+            planning_failures[cutoff_date] = _error_detail(exc)
+            _log_exception(logger, "backfill_planning_failed as_of_date=%s", exc, cutoff_date)
     results: list[dict[str, Any]] = []
     for index, as_of_date in enumerate(dates, start=1):
         logger.info(
@@ -1178,6 +1598,9 @@ def _run_tuesday_backfill_locked(
             results.append(result)
             continue
         try:
+            cutoff_identity = latest_identity
+            if not last_only and resolve_identity is not None:
+                cutoff_identity = resolve_identity(as_of_date)
             result = _run_one_date(
                 settings,
                 raw_source,
@@ -1199,12 +1622,13 @@ def _run_tuesday_backfill_locked(
                 # Gold cutoffs already completed before the interruption.
                 force_refit=False,
                 computation_generation=computation_generation,
+                cutoff_identity=cutoff_identity,
             )
         except Exception as exc:
-            logger.exception("backfill_cutoff_failed as_of_date=%s", as_of_date)
+            _log_exception(logger, "backfill_cutoff_failed as_of_date=%s", exc, as_of_date)
             result = {
                 "as_of_date": as_of_date.isoformat(),
-                "failures": {"cutoff": f"{type(exc).__name__}: {exc}"},
+                "failures": {"cutoff": _error_detail(exc)},
                 "published": False,
                 "cache_hits": 0,
             }
@@ -1259,9 +1683,12 @@ def _run_tuesday_backfill_locked(
                 end_date,
                 selected_k,
                 logger,
+                partner_pending=bool(response["pending_partner_cutoffs"]),
             )
         else:
-            _mark_active_snapshot_pass_failed(settings, bronze_snapshot_run_id, selected_k, logger)
+            _mark_active_snapshot_pass_failed(
+                settings, bronze_snapshot_run_id, selected_k, logger, end_date
+            )
     return response
 
 
