@@ -24,19 +24,22 @@ import psycopg
 import scipy
 import sklearn
 
-from .config import Settings, read_password
+from .config import DatabaseSettings, Settings
 from .dates import exclusive_cutoff, validate_closed_tuesday
 from .identity_policy import IdentityEpoch, IdentityPolicyRegistry, ReferenceEvidence
 from .locking import compute_lock
 from .medallion import (
     StateIdentityContext,
+    _archive_gold_file,
+    _replace_manifest,
+    _verify_legacy_run_catalog,
     clear_uncommitted_estimate,
     content_sha256,
+    gold_artifact_types,
     load_bronze_snapshot,
     load_existing_estimate,
     load_verified_model_estimate,
-    reconcile_gold_run_manifest,
-    register_estimate_in_run,
+    sha256_file,
     state_frame,
     write_bronze_snapshot,
     write_medallion,
@@ -45,7 +48,12 @@ from .medallion import (
 )
 from .model import fit_model, model_configuration
 from .policy import FeaturePolicy, canonical_json, load_feature_policy
-from .publisher import publish_models
+from .publisher import (
+    _RUNTIME_SCALAR_KEYS,
+    VerifiedIdentityPolicy,
+    _validate_matching_run_candidates,
+    publish_models,
+)
 from .source import (
     SourceSnapshot,
     fetch_source_snapshot,
@@ -58,10 +66,108 @@ PAIR_KS = (4, 5)
 IDENTITY_PAIR_KEY = "state_identity_effective_digests"
 
 
+def _pinned_catalog_records(
+    root: Path, run_id: str, summary: dict[str, Any]
+) -> list[dict[str, Any]]:
+    path = root / summary["gold_estimate_manifest_path"]
+    digest = summary["gold_estimate_manifest_sha256"]
+    if sha256_file(path) != digest:
+        raise RuntimeError(f"Gold estimate manifest changed after verification: {path}")
+    manifest = pd.read_parquet(path)
+    if sha256_file(path) != digest:
+        raise RuntimeError(f"Gold estimate manifest changed while reading: {path}")
+    records = manifest.to_dict(orient="records")
+    for record, role in zip(records, gold_artifact_types(manifest), strict=True):
+        record.update(
+            run_id=run_id,
+            artifact_type=role,
+            gold_estimate_manifest_path=summary["gold_estimate_manifest_path"],
+            gold_estimate_manifest_sha256=digest,
+        )
+    return records
+
+
+def _register_pinned_estimate(root: Path, run_id: str, summary: dict[str, Any]) -> None:
+    records = _pinned_catalog_records(root, run_id, summary)
+    path = root / "gold" / "_metadata" / "regime_engine" / f"run_id={run_id}" / "manifest.parquet"
+    if path.exists():
+        previous = pd.read_parquet(path).to_dict(orient="records")
+        previous_hashes = {str(row["path"]): row.get("sha256") for row in previous}
+        if any(
+            row["path"] in previous_hashes and row["sha256"] != previous_hashes[row["path"]]
+            for row in records
+        ):
+            raise RuntimeError("Manifest path changed content during a run")
+        records = [
+            row for row in previous if row.get("estimate_id") != summary["estimate_id"]
+        ] + records
+    _replace_manifest(path, pd.DataFrame.from_records(records).sort_values("path"))
+
+
+def _reconcile_pinned_run_catalog(
+    root: Path, run_id: str, models: dict[int, tuple[dict[str, Any], pd.DataFrame]]
+) -> None:
+    records = [
+        record
+        for summary, _ in models.values()
+        for record in _pinned_catalog_records(root, run_id, summary)
+    ]
+    path = root / "gold" / "_metadata" / "regime_engine" / f"run_id={run_id}" / "manifest.parquet"
+    if path.is_file():
+        _archive_gold_file(root, path)
+    _replace_manifest(path, pd.DataFrame.from_records(records).sort_values("path"))
+
+
+def _validate_existing_declarations(prior: dict[str, Any], expected: dict[str, Any]) -> None:
+    """Check existing declarations against the inputs for this exact run."""
+    previous_lineage = prior["lineage"]
+    for container in (prior, previous_lineage):
+        for field, component in _RUNTIME_SCALAR_KEYS.items():
+            value = container.get(field)
+            if value is not None and (
+                not isinstance(value, str) or expected["runtime_versions"].get(component) != value
+            ):
+                raise RuntimeError("Existing run has inconsistent runtime_versions")
+        if "runtime_versions" in container:
+            versions = container["runtime_versions"]
+            if not isinstance(versions, dict) or any(
+                not isinstance(key, str)
+                or not isinstance(value, str)
+                or expected["runtime_versions"].get(key) != value
+                for key, value in versions.items()
+            ):
+                raise RuntimeError("Existing run has inconsistent runtime_versions")
+        if (
+            "model_config" in container
+            and content_sha256(container["model_config"]) != expected["model_config_sha256"]
+        ):
+            raise RuntimeError("Existing run has inconsistent model_config")
+        for key, value in container.items():
+            if key.endswith("_sha256") and value is not None and key in expected:
+                if key == "bronze_source_snapshot_sha256" and prior.get("completed_ks"):
+                    if previous_lineage.get(key, value) != value:
+                        raise RuntimeError(f"Existing run has inconsistent {key}")
+                    continue
+                if value != expected[key]:
+                    raise RuntimeError(f"Existing run has inconsistent {key}")
+        for key in ("feature_tuple_sha256_by_k", "source_sha256_by_k"):
+            if key not in container:
+                continue
+            declared = container[key]
+            reference = expected.get(key, {})
+            if (
+                not isinstance(declared, dict)
+                or declared.keys() - {"4", "5"}
+                or any(reference.get(k) != value for k, value in declared.items())
+            ):
+                raise RuntimeError(f"Existing run has inconsistent {key}")
+
+
 @dataclass(frozen=True)
 class _CutoffIdentity:
     epochs: dict[int, IdentityEpoch]
     references: dict[int, dict[str, Any]]
+    verified_policy: VerifiedIdentityPolicy | None = None
 
     @property
     def digests(self) -> list[str | None] | None:
@@ -95,13 +201,18 @@ class _CutoffIdentity:
             }
         }
 
-    def publish_options(self) -> dict[str, Any]:
-        if not self.epochs:
-            return {}
-        return {
-            "expected_state_identity_by_k": {k: self.pin(k) for k in PAIR_KS},
-            **self.pair_context_options(),
-        }
+    def publish_options(self, medallion_dir: Path | None = None) -> dict[str, Any]:
+        options: dict[str, Any] = {}
+        if medallion_dir is not None:
+            options["medallion_dir"] = medallion_dir
+        if self.epochs:
+            options.update(
+                expected_state_identity_by_k={k: self.pin(k) for k in PAIR_KS},
+                **self.pair_context_options(),
+            )
+        if self.verified_policy is not None:
+            options["identity_policy"] = self.verified_policy
+        return options
 
     def build(self, summary: dict[str, Any], logger: logging.Logger) -> dict[str, Any]:
         k = summary["k"]
@@ -122,6 +233,7 @@ def _load_identity_resolver(
     if path is None:
         raise ValueError("Identity policy registry path is required")
     gold_by_pin: dict[tuple[str, str], dict[str, Any]] = {}
+    histories_by_pin: dict[tuple[str, str], pd.DataFrame] = {}
 
     def verify(evidence: ReferenceEvidence) -> bool:
         # Keep the verified summary from the registry's reference verification so
@@ -136,7 +248,7 @@ def _load_identity_resolver(
             )
             if loaded is None:
                 return False
-            summary = loaded[0]
+            summary, histories_by_pin[pin] = loaded
         if (
             summary["k"] != evidence.k
             or tuple(summary["feature_names"]) != evidence.features
@@ -150,6 +262,7 @@ def _load_identity_resolver(
         return True
 
     registry = IdentityPolicyRegistry.load(path, verifier=verify)
+    verified_policy = VerifiedIdentityPolicy(registry, gold_by_pin, histories_by_pin)
 
     def resolve(as_of_date: date) -> _CutoffIdentity:
         cutoff = exclusive_cutoff(as_of_date)
@@ -171,6 +284,7 @@ def _load_identity_resolver(
                 k: gold_by_pin[epoch.reference_estimate_id, epoch.manifest_sha256]
                 for k, epoch in epochs.items()
             },
+            verified_policy,
         )
 
     return resolve
@@ -616,6 +730,7 @@ def _run_one_date(
     force_refit: bool = False,
     computation_generation: str | None = None,
     cutoff_identity: _CutoffIdentity | None = None,
+    before_work: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     cutoff = exclusive_cutoff(as_of_date)
     snapshot = snapshot_as_of(raw_source, cutoff)
@@ -692,6 +807,40 @@ def _run_one_date(
     )
     if identity_digests is not None:
         lineage[IDENTITY_PAIR_KEY] = identity_digests
+    fit_lineage = dict(lineage)
+
+    prior_published = False
+    prior_partial = False
+    prior = None
+    prior_lineage: dict[str, Any] = {}
+    if not dry_run:
+        prior_path = (
+            settings.medallion_dir
+            / "gold"
+            / "_metadata"
+            / "regime_engine"
+            / f"run_id={run_id}"
+            / "run.json"
+        )
+        if prior_path.is_file():
+            prior = json.loads(prior_path.read_text(encoding="utf-8"))
+            prior_lineage = prior.get("lineage") if isinstance(prior, dict) else None
+            if (
+                not isinstance(prior_lineage, dict)
+                or prior.get("run_id") != run_id
+                or prior.get("as_of_date") != as_of_date.isoformat()
+                or prior.get("estimate_ids") != lineage["estimate_ids"]
+                or (prior.get("source_sha256") or prior_lineage.get("source_sha256"))
+                != run_source_sha
+                or prior_lineage.get("source_sha256", run_source_sha) != run_source_sha
+                or prior_lineage.get("computation_generation") != computation_generation
+            ):
+                raise RuntimeError(f"Run {run_id} has inconsistent existing lineage")
+            _validate_existing_declarations(prior, lineage)
+            prior_published = prior.get("status") == "published" and set(
+                prior.get("completed_ks", [])
+            ) == {4, 5}
+            prior_partial = prior.get("status") == "partial"
 
     def load_current_estimate(k: int) -> tuple[dict[str, Any], pd.DataFrame] | None:
         identity = {
@@ -701,17 +850,109 @@ def _run_one_date(
             "feature_tuple_sha256": policy.feature_sets[k].feature_tuple_sha256,
             "feature_policy_sha256": policy.source_sha256,
             "source_sha256": run_source_sha,
-            "code_sha256": code_sha,
             "model_config_sha256": config_sha,
             "computation_generation": computation_generation,
             IDENTITY_PAIR_KEY: identity_digests,
         }
         loaded = load_existing_estimate(
-            settings.medallion_dir, estimate_ids[k], identity, **cutoff_identity.load_options(k)
+            settings.medallion_dir,
+            estimate_ids[k],
+            identity,
+            legacy_summary_source_sha256=source_sha_by_k[k],
+            **cutoff_identity.load_options(k),
         )
         if loaded is not None:
+            stored_code = loaded[0].get("code_sha256")
+            if stored_code is None:
+                if (
+                    dry_run
+                    or prior is None
+                    or (prior.get("code_sha256") or prior_lineage.get("code_sha256")) != code_sha
+                ):
+                    raise RuntimeError(
+                        f"Gold estimate {estimate_ids[k]} lacks verified code lineage"
+                    )
+            elif stored_code != code_sha:
+                raise RuntimeError(f"Gold estimate {estimate_ids[k]} has inconsistent code_sha256")
             _require_no_policy_when_unpinned(loaded[0], cutoff_identity)
         return loaded
+
+    if not dry_run and prior_path.is_file():
+        declared_completed = prior.get("completed_ks", [])
+        if (
+            not isinstance(declared_completed, list)
+            or any(type(k) is not int or k not in required_ks for k in declared_completed)
+            or len(declared_completed) != len(set(declared_completed))
+        ):
+            raise RuntimeError(f"Run {run_id} has invalid completion metadata")
+        if not prior_published:
+            unknown_hashes = {
+                key
+                for container in (prior, prior_lineage)
+                for key, value in container.items()
+                if key.endswith("_sha256") and value is not None and key not in lineage
+            }
+            if unknown_hashes and not declared_completed:
+                raise RuntimeError("Existing run has unverifiable hash declarations")
+            for k in declared_completed:
+                cached = load_current_estimate(k)
+                if cached is None:
+                    raise RuntimeError(f"Run {run_id} is missing completed K={k} Gold")
+                if (
+                    "model_config" in cached[0]
+                    and content_sha256(cached[0]["model_config"]) != config_sha
+                ):
+                    raise RuntimeError(f"Run {run_id} has inconsistent K={k} model_config")
+                for container in (prior, prior_lineage):
+                    for key, value in container.items():
+                        if key.endswith("_sha256") and key != "source_sha256" and value is not None:
+                            if key == "code_sha256" and cached[0].get(key) is None:
+                                continue
+                            if key not in cached[0] or cached[0][key] != value:
+                                raise RuntimeError(f"Existing run has inconsistent {key}")
+            catalog_path = prior_path.with_name("manifest.parquet")
+            if (
+                declared_completed
+                and set(declared_completed) != set(required_ks)
+                and catalog_path.is_file()
+            ):
+                _verify_legacy_run_catalog(
+                    settings.medallion_dir,
+                    run_id,
+                    as_of_date,
+                    estimate_ids,
+                    run_source_sha,
+                    lineage,
+                    pd.read_parquet(catalog_path),
+                    {
+                        k: (epoch, cutoff_identity.references[k])
+                        for k, epoch in cutoff_identity.epochs.items()
+                    },
+                )
+        if (
+            prior_partial
+            and isinstance(settings.destination, DatabaseSettings)
+            and all(
+                (
+                    settings.medallion_dir
+                    / "gold"
+                    / "_metadata"
+                    / "regime_engine"
+                    / f"estimate_id={estimate_ids[k]}"
+                    / "manifest.parquet"
+                ).is_file()
+                for k in required_ks
+            )
+        ):
+            prior_published = _recover_partial_annotated_run(settings, as_of_date, cutoff_identity)
+        current_lineage = lineage
+        lineage = {**current_lineage, **prior_lineage}
+        for key in ("feature_tuple_sha256_by_k", "source_sha256_by_k"):
+            if key in prior_lineage:
+                lineage[key] = {**current_lineage[key], **prior_lineage[key]}
+
+    if before_work is not None:
+        before_work()
 
     published_gold: dict[int, tuple[dict[str, Any], pd.DataFrame]] = {}
     if not dry_run and published_estimate_ids is not None:
@@ -732,20 +973,19 @@ def _run_one_date(
                 )
             published_gold[k] = cached
     if len(published_gold) == len(required_ks):
+        if prior_published:
+            from .publisher import _validate_run_hashes
+
+            _validate_run_hashes(prior, [published_gold[k][0] for k in required_ks])
         publish_models(
             settings.destination,
             settings.destination_schema,
             as_of_date,
             published_gold,
-            **cutoff_identity.publish_options(),
+            **cutoff_identity.publish_options(settings.medallion_dir),
         )
         for k in required_ks:
-            register_estimate_in_run(
-                settings.medallion_dir,
-                run_id,
-                estimate_ids[k],
-                **cutoff_identity.context_options(k),
-            )
+            _register_pinned_estimate(settings.medallion_dir, run_id, published_gold[k][0])
         write_publication_receipt(
             settings.medallion_dir,
             run_id,
@@ -766,6 +1006,7 @@ def _run_one_date(
             "published",
             {},
             lineage,
+            preserve_declarations=True,
         )
         logger.info(
             "point_in_time_already_published_and_gold_verified "
@@ -835,12 +1076,7 @@ def _run_one_date(
                 summary, states = cached
                 completed[k] = (summary, states)
                 cache_hits += 1
-                register_estimate_in_run(
-                    settings.medallion_dir,
-                    run_id,
-                    estimate_ids[k],
-                    **cutoff_identity.context_options(k),
-                )
+                _register_pinned_estimate(settings.medallion_dir, run_id, summary)
                 logger.info(
                     "estimate_resumed as_of_date=%s k=%d estimate_id=%s rows=%d",
                     as_of_date,
@@ -849,6 +1085,11 @@ def _run_one_date(
                     len(states),
                 )
                 continue
+
+            if prior_published:
+                raise RuntimeError(
+                    f"Previously published Gold estimate is missing: {estimate_ids[k]}"
+                )
 
             if not dry_run:
                 clear_uncommitted_estimate(settings.medallion_dir, estimate_ids[k])
@@ -881,9 +1122,14 @@ def _run_one_date(
                     run_source_sha,
                     code_sha,
                     estimate_ids,
-                    lineage,
+                    fit_lineage,
                     model_artifacts,
                     persist_bronze=False,
+                    run_metadata_lineage=lineage,
+                    catalog_state_identity_context_by_k={
+                        key: (epoch, cutoff_identity.references[key])
+                        for key, epoch in cutoff_identity.epochs.items()
+                    },
                     **_identity_write_options(cutoff_identity, k, logger),
                 )
                 summary = summaries[k]
@@ -920,16 +1166,15 @@ def _run_one_date(
             try:
                 cached = load_current_estimate(k)
                 if cached is None:
+                    if prior_published:
+                        raise RuntimeError(
+                            f"Previously published Gold estimate is missing: {estimate_ids[k]}"
+                        )
                     pending_ks.append(k)
                     continue
                 completed[k] = cached
                 cache_hits += 1
-                register_estimate_in_run(
-                    settings.medallion_dir,
-                    run_id,
-                    estimate_ids[k],
-                    **cutoff_identity.context_options(k),
-                )
+                _register_pinned_estimate(settings.medallion_dir, run_id, cached[0])
                 logger.info(
                     "partner_estimate_resumed as_of_date=%s k=%d estimate_id=%s",
                     as_of_date,
@@ -954,7 +1199,34 @@ def _run_one_date(
             sorted(completed),
             pending_ks,
         )
-    if not dry_run:
+    if (
+        prior_partial
+        and not prior_published
+        and not failures
+        and set(completed) == set(required_ks)
+        and isinstance(settings.destination, DatabaseSettings)
+    ):
+        from .publisher import (
+            _validate_run_hashes,
+            _validate_run_pair_metadata,
+            read_published_pair,
+            verify_annotated_published_pair,
+        )
+
+        summaries = [completed[k][0] for k in required_ks]
+        _validate_run_hashes(prior, summaries)
+        if not _validate_run_pair_metadata(prior, prior_lineage, summaries):
+            raise RuntimeError(f"Run {run_id} has inconsistent paired identity lineage")
+        rows = read_published_pair(
+            settings.destination,
+            settings.destination_schema,
+            as_of_date,
+            application_name="regime-engine-partial-publication-check",
+        )
+        verify_annotated_published_pair(
+            rows, as_of_date, settings.medallion_dir, cutoff_identity.verified_policy
+        )
+    if not dry_run and not prior_published:
         write_run_status(
             settings.medallion_dir,
             run_id,
@@ -964,6 +1236,7 @@ def _run_one_date(
             status,
             failures,
             lineage,
+            preserve_declarations=True,
         )
 
     published = False
@@ -978,12 +1251,16 @@ def _run_one_date(
                     )
                 verified_completed[k] = verified
             completed = verified_completed
+            if prior_published:
+                from .publisher import _validate_run_hashes
+
+                _validate_run_hashes(prior, [completed[k][0] for k in required_ks])
             publish_models(
                 settings.destination,
                 settings.destination_schema,
                 as_of_date,
                 completed,
-                **cutoff_identity.publish_options(),
+                **cutoff_identity.publish_options(settings.medallion_dir),
             )
             published = True
             receipt = {
@@ -1002,6 +1279,7 @@ def _run_one_date(
                 "published",
                 {},
                 lineage,
+                preserve_declarations=True,
             )
             logger.info(
                 "point_in_time_publish_complete as_of_date=%s ks=%s",
@@ -1009,21 +1287,23 @@ def _run_one_date(
                 required_ks,
             )
         except Exception as exc:
-            write_publication_receipt(
-                settings.medallion_dir,
-                run_id,
-                {"status": "publication_failed", "error": _error_detail(exc)},
-            )
-            write_run_status(
-                settings.medallion_dir,
-                run_id,
-                as_of_date,
-                required_ks,
-                sorted(completed),
-                "publication_failed",
-                {"database": _error_detail(exc)},
-                lineage,
-            )
+            if not prior_published or published:
+                write_publication_receipt(
+                    settings.medallion_dir,
+                    run_id,
+                    {"status": "publication_failed", "error": _error_detail(exc)},
+                )
+                write_run_status(
+                    settings.medallion_dir,
+                    run_id,
+                    as_of_date,
+                    required_ks,
+                    sorted(completed),
+                    "publication_failed",
+                    {"database": _error_detail(exc)},
+                    lineage,
+                    preserve_declarations=True,
+                )
             raise
 
     return {
@@ -1080,10 +1360,12 @@ def _run_compute_locked(
     bronze_run_id = _snapshot_run_id(
         source_sha256, as_of_date, f"{settings.source_schema}.{settings.source_relation}"
     )
-    if not dry_run:
+
+    def persist_snapshot() -> None:
         write_bronze_snapshot(
             settings.medallion_dir, bronze_run_id, as_of_date, source, source_sha256
         )
+
     code_sha = _code_sha256()
     versions = _runtime_versions()
     model_config = _effective_model_configuration(settings)
@@ -1105,6 +1387,7 @@ def _run_compute_locked(
         bronze_snapshot_run_id=bronze_run_id,
         bronze_source_sha256=source_sha256,
         cutoff_identity=cutoff_identity,
+        before_work=None if dry_run else persist_snapshot,
     )
 
 
@@ -1210,7 +1493,6 @@ def retry_publication(
                         str(k)
                     ),
                     "feature_policy_sha256": lineage.get("feature_policy_sha256"),
-                    "code_sha256": lineage.get("code_sha256"),
                     "model_config_sha256": lineage.get("model_config_sha256"),
                     "computation_generation": lineage.get("computation_generation"),
                     IDENTITY_PAIR_KEY: cutoff_identity.digests,
@@ -1236,16 +1518,107 @@ def retry_publication(
             return models
 
         models = load_pair()
-        if reconcile_gold_run_manifest(
-            settings.medallion_dir, run_id, models, **cutoff_identity.pair_context_options()
+        from .publisher import _validate_run_hashes, _validate_run_pair_metadata
+
+        _validate_run_hashes(run_metadata, [models[k][0] for k in selected_ks])
+        if not _validate_run_pair_metadata(
+            run_metadata, lineage, [models[k][0] for k in selected_ks]
         ):
-            models = load_pair()
+            raise RuntimeError(f"Run {run_id} has inconsistent paired identity lineage")
+        _validate_matching_run_candidates(
+            settings.medallion_dir,
+            as_of_date,
+            expected_ids,
+            [models[k][0] for k in selected_ks],
+            cutoff_identity.digests,
+            run_id,
+        )
+        completed_ks = run_metadata.get("completed_ks", list(selected_ks))
+        if (
+            not isinstance(completed_ks, list)
+            or any(type(k) is not int or k not in selected_ks for k in completed_ks)
+            or len(completed_ks) != len(set(completed_ks))
+        ):
+            raise RuntimeError(f"Run {run_id} has invalid completion metadata")
+        # Catalog repair reuses verified manifests. It cannot convert an
+        # estimate whose digest may already be pinned by another publication.
+        if isinstance(settings.destination, DatabaseSettings):
+            from .publisher import (
+                PublishedIntegrityError,
+                _prospective_context,
+                _verify_published_models,
+                read_published_pair,
+                verify_annotated_published_pair,
+            )
+
+            rows = read_published_pair(
+                settings.destination,
+                settings.destination_schema,
+                as_of_date,
+                application_name="regime-engine-retry-check",
+            )
+            active_ids = {}
+            for k, (payload, _) in rows.items():
+                match = re.search(
+                    r"estimate_id=([^/]+)", str(payload.get("gold_estimate_manifest_path"))
+                )
+                if match is not None:
+                    active_ids[str(k)] = match.group(1)
+            recovery_run = (
+                run_metadata
+                if set(completed_ks) != set(selected_ks) and active_ids == expected_ids
+                else None
+            )
+            annotated = verify_annotated_published_pair(
+                rows,
+                as_of_date,
+                settings.medallion_dir,
+                cutoff_identity.verified_policy,
+                recovery_run=recovery_run,
+            )
+            if not annotated and set(active_ids) == {"4", "5"}:
+                policy = cutoff_identity.verified_policy
+                contexts = {}
+                for k, (payload, _) in rows.items():
+                    if payload.get("state_identity") is not None and policy is None:
+                        raise PublishedIntegrityError("Published prospective policy is unavailable")
+                    if policy is not None:
+                        context = _prospective_context(payload, k, policy)
+                        if context is not None:
+                            contexts[k] = context
+                if (
+                    _verify_published_models(
+                        rows,
+                        as_of_date,
+                        settings.medallion_dir,
+                        {},
+                        contexts,
+                        policy,
+                        recovery_run=recovery_run,
+                    )
+                    is None
+                ):
+                    raise PublishedIntegrityError("Published pair does not match verified Gold")
+        _reconcile_pinned_run_catalog(settings.medallion_dir, run_id, models)
+        if set(completed_ks) != set(selected_ks):
+            write_run_status(
+                settings.medallion_dir,
+                run_id,
+                as_of_date,
+                selected_ks,
+                list(selected_ks),
+                "gold_complete",
+                {},
+                lineage,
+                preserve_previous=True,
+                preserve_declarations=True,
+            )
         publish_models(
             settings.destination,
             settings.destination_schema,
             as_of_date,
             models,
-            **cutoff_identity.publish_options(),
+            **cutoff_identity.publish_options(settings.medallion_dir),
         )
         write_publication_receipt(
             settings.medallion_dir,
@@ -1269,6 +1642,7 @@ def retry_publication(
             {},
             lineage,
             preserve_previous=True,
+            preserve_declarations=True,
         )
     logger.info("publication_retry_complete run_id=%s ks=%s", run_id, selected_ks)
     return {
@@ -1284,11 +1658,70 @@ def _repair_published_run_metadata(
     settings: Settings, as_of_date: date, cutoff_identity: _CutoffIdentity
 ) -> None:
     """Verify and repair metadata for the pair currently published in PostgreSQL."""
-    from .publisher import _canonical_json, _decode_jsonb, _id, make_records
+    from .publisher import (
+        _annotated_pair,
+        _selected_publication_receipts,
+        _verify_published_models,
+        _verify_published_payload,
+        make_records,
+        read_published_pair,
+        verify_annotated_published_pair,
+    )
 
     catalog = settings.medallion_dir / "gold" / "_metadata" / "regime_engine"
-    rows = None
-    active_ids = None
+    rows = read_published_pair(
+        settings.destination,
+        settings.destination_schema,
+        as_of_date,
+        application_name="regime-engine-receipt-repair",
+    )
+    if set(rows) != {4, 5} or rows[4][1] != rows[5][1]:
+        raise RuntimeError("Published pair changed during receipt reconciliation")
+    annotated = _annotated_pair(rows)
+    verify_annotated_published_pair(
+        rows, as_of_date, settings.medallion_dir, cutoff_identity.verified_policy
+    )
+    options = cutoff_identity.publish_options()
+    try:
+        verified = _verify_published_models(
+            rows,
+            as_of_date,
+            settings.medallion_dir,
+            options.get("expected_state_identity_by_k", {}),
+            options.get("state_identity_context_by_k", {}),
+            cutoff_identity.verified_policy,
+        )
+    except ValueError as exc:
+        raise RuntimeError("Published pair changed during receipt reconciliation") from exc
+    if verified is None:
+        raise RuntimeError("Published pair changed during receipt reconciliation")
+    active_ids = {}
+    for k, (payload, _) in rows.items():
+        match = re.search(r"estimate_id=([^/]+)", str(payload.get("gold_estimate_manifest_path")))
+        if match is None:
+            raise RuntimeError("Published pair has invalid Gold reference during reconciliation")
+        active_ids[str(k)] = match.group(1)
+    _selected_publication_receipts(
+        settings.medallion_dir,
+        {(active_ids["4"], active_ids["5"]): as_of_date.isoformat()},
+    )
+    if annotated:
+        for path in catalog.glob("run_id=*/run.json"):
+            try:
+                candidate = json.loads(path.read_text(encoding="utf-8"))
+            except OSError, ValueError:
+                continue
+            if (
+                isinstance(candidate, dict)
+                and candidate.get("as_of_date") == as_of_date.isoformat()
+                and candidate.get("estimate_ids") == active_ids
+                and candidate.get("status") == "partial"
+                and isinstance(candidate.get("completed_ks"), list)
+                and set(candidate["completed_ks"]) < set(PAIR_KS)
+            ):
+                if not _recover_partial_annotated_run(settings, as_of_date, cutoff_identity):
+                    raise RuntimeError("Published pair changed during partial recovery")
+                break
     matched_active = False
     for path in catalog.glob("run_id=*/run.json"):
         try:
@@ -1301,47 +1734,6 @@ def _repair_published_run_metadata(
         if not isinstance(ids, dict) or set(ids) != {"4", "5"}:
             continue
 
-        if rows is None:
-            destination = settings.destination
-            with psycopg.connect(
-                host=destination.host,
-                port=destination.port,
-                dbname=destination.database,
-                user=destination.user,
-                password=read_password(destination.password_file),
-                sslmode="disable",
-                connect_timeout=10,
-                application_name="regime-engine-receipt-repair",
-                autocommit=True,
-            ) as conn:
-                rows = {}
-                active_ids = {}
-                for k in PAIR_KS:
-                    found = conn.execute(
-                        psycopg.sql.SQL(
-                            "SELECT payload::text, published_at FROM {}.{} "
-                            "WHERE as_of_date=(%s::date::timestamp AT TIME ZONE 'UTC')"
-                        ).format(_id(settings.destination_schema), _id(f"k{k}")),
-                        (as_of_date,),
-                    ).fetchall()
-                    if len(found) != 1 or found[0][1] is None:
-                        raise RuntimeError("Published pair changed during receipt reconciliation")
-                    payload = _decode_jsonb(found[0][0])
-                    if not isinstance(payload, dict):
-                        raise RuntimeError(
-                            "Published pair has invalid payload during reconciliation"
-                        )
-                    match = re.search(
-                        r"estimate_id=([^/]+)", str(payload.get("gold_estimate_manifest_path"))
-                    )
-                    if match is None:
-                        raise RuntimeError(
-                            "Published pair has invalid Gold reference during reconciliation"
-                        )
-                    active_ids[str(k)] = match.group(1)
-                    rows[k] = (payload, found[0][1])
-            if rows[4][1] != rows[5][1]:
-                raise RuntimeError("Published pair changed during receipt reconciliation")
         if ids != active_ids:
             continue
         matched_active = True
@@ -1365,15 +1757,17 @@ def _repair_published_run_metadata(
             receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
         except FileNotFoundError, ValueError:
             receipt = {}
-        if (
+        receipt_current = (
             record.get("status") == "published"
             and isinstance(receipt, dict)
             and receipt.get("status") == "published"
-            and receipt.get("estimate_ids") == ids
-        ):
+            and receipt.get("estimate_ids") in (None, ids)
+            and receipt.get("as_of_date") in (None, as_of_date.isoformat())
+            and receipt.get("run_id") in (None, run_id)
+        )
+        if receipt_current and not annotated:
             continue
 
-        payloads = {}
         for k in PAIR_KS:
             expected = {
                 "estimate_id": ids[str(k)],
@@ -1383,7 +1777,7 @@ def _repair_published_run_metadata(
             }
             if "computation_generation" in lineage:
                 expected["computation_generation"] = lineage["computation_generation"]
-            for key in ("feature_policy_sha256", "code_sha256", "model_config_sha256"):
+            for key in ("feature_policy_sha256", "model_config_sha256"):
                 if lineage.get(key) is not None:
                     expected[key] = lineage[key]
             tuple_hash = lineage.get("feature_tuple_sha256_by_k", {}).get(str(k))
@@ -1407,9 +1801,16 @@ def _repair_published_run_metadata(
                 expected_state_identity=cutoff_identity.pin(k) if cutoff_identity.epochs else None,
                 **cutoff_identity.context_options(k),
             )
-            payloads[k] = payload
-        if any(_canonical_json(rows[k][0]) != _canonical_json(payloads[k]) for k in PAIR_KS):
-            raise RuntimeError(f"Published run {run_id} differs from its Gold estimates")
+            try:
+                _verify_published_payload(
+                    rows[k][0], payload, loaded[0], loaded[1], cutoff_identity.verified_policy
+                )
+            except ValueError as exc:
+                raise RuntimeError(
+                    f"Published run {run_id} differs from its Gold estimates"
+                ) from exc
+        if receipt_current:
+            continue
         write_publication_receipt(
             settings.medallion_dir,
             run_id,
@@ -1432,9 +1833,124 @@ def _repair_published_run_metadata(
             {},
             lineage,
             preserve_previous=True,
+            preserve_declarations=True,
         )
-    if rows is not None and not matched_active:
+    if not matched_active:
         raise RuntimeError("Published pair has no matching run during receipt reconciliation")
+
+
+def _recover_partial_annotated_run(
+    settings: Settings, as_of_date: date, cutoff_identity: _CutoffIdentity
+) -> bool:
+    """Restore a partial marker only after verifying the exact published pair."""
+    from .publisher import (
+        _annotated_pair,
+        _selected_publication_receipts,
+        _verify_published_models,
+        read_published_pair,
+        verify_annotated_published_pair,
+    )
+
+    rows = read_published_pair(
+        settings.destination,
+        settings.destination_schema,
+        as_of_date,
+        application_name="regime-engine-partial-recovery",
+    )
+    if not _annotated_pair(rows) or set(rows) != {4, 5} or rows[4][1] != rows[5][1]:
+        return False
+    ids = {}
+    for k in PAIR_KS:
+        match = re.search(
+            r"estimate_id=([^/]+)", str(rows[k][0].get("gold_estimate_manifest_path"))
+        )
+        if match is None:
+            return False
+        ids[str(k)] = match.group(1)
+    _selected_publication_receipts(
+        settings.medallion_dir, {(ids["4"], ids["5"]): as_of_date.isoformat()}
+    )
+    catalog = settings.medallion_dir / "gold" / "_metadata" / "regime_engine"
+    candidates = []
+    for path in catalog.glob("run_id=*/run.json"):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except OSError, ValueError:
+            continue
+        if not isinstance(record, dict):
+            continue
+        completed = record.get("completed_ks")
+        if (
+            record.get("run_id") == path.parent.name.removeprefix("run_id=")
+            and record.get("as_of_date") == as_of_date.isoformat()
+            and record.get("estimate_ids") == ids
+            and record.get("status") == "partial"
+            and isinstance(completed, list)
+            and all(type(k) is int and k in PAIR_KS for k in completed)
+            and len(completed) == len(set(completed))
+            and set(completed) < set(PAIR_KS)
+        ):
+            candidates.append(record)
+    if not candidates:
+        return False
+    if len(candidates) != 1:
+        raise RuntimeError("Multiple partial runs reference the published pair")
+    record = candidates[0]
+    lineage = record.get("lineage")
+    if (
+        not isinstance(lineage, dict)
+        or lineage.get("estimate_ids", ids) != ids
+        or lineage.get(IDENTITY_PAIR_KEY) != cutoff_identity.digests
+    ):
+        raise RuntimeError("Partial published run has inconsistent lineage")
+    verify_annotated_published_pair(
+        rows,
+        as_of_date,
+        settings.medallion_dir,
+        cutoff_identity.verified_policy,
+        recovery_run=record,
+    )
+    options = cutoff_identity.publish_options()
+    verified = _verify_published_models(
+        rows,
+        as_of_date,
+        settings.medallion_dir,
+        options.get("expected_state_identity_by_k", {}),
+        options.get("state_identity_context_by_k", {}),
+        cutoff_identity.verified_policy,
+        recovery_run=record,
+    )
+    if verified is None:
+        raise RuntimeError("Partial published run does not match verified Gold")
+    models = {k: (verified[k].summary, verified[k].inference) for k in PAIR_KS}
+    summaries = [models[k][0] for k in PAIR_KS]
+    _validate_matching_run_candidates(
+        settings.medallion_dir,
+        as_of_date,
+        ids,
+        summaries,
+        cutoff_identity.digests,
+        record["run_id"],
+    )
+    lineage = {
+        **lineage,
+        "source_sha256": record.get("source_sha256") or lineage.get("source_sha256"),
+        "estimate_ids": ids,
+    }
+    _reconcile_pinned_run_catalog(settings.medallion_dir, record["run_id"], models)
+    write_run_status(
+        settings.medallion_dir,
+        record["run_id"],
+        as_of_date,
+        PAIR_KS,
+        list(PAIR_KS),
+        "gold_complete",
+        {},
+        lineage,
+        preserve_previous=True,
+        preserve_declarations=True,
+    )
+    return True
 
 
 def _run_tuesday_backfill_locked(
@@ -1468,10 +1984,22 @@ def _run_tuesday_backfill_locked(
         if last_only:
             latest_identity = resolve_identity(end_date)
     if last_only and not dry_run:
-        from .publisher import has_verified_published_pair
+        from .publisher import PublishedIntegrityError, has_verified_published_pair
 
         skip_options = latest_identity.publish_options() if latest_identity is not None else {}
         try:
+            already_published = has_verified_published_pair(
+                settings.destination,
+                settings.destination_schema,
+                end_date,
+                settings.medallion_dir,
+                **skip_options,
+            )
+        except PublishedIntegrityError:
+            if not _recover_partial_annotated_run(
+                settings, end_date, latest_identity or _CutoffIdentity({}, {})
+            ):
+                raise
             already_published = has_verified_published_pair(
                 settings.destination,
                 settings.destination_schema,

@@ -30,7 +30,13 @@ import regime_engine.migration_cli as migration_cli
 import regime_engine.summary_migration as migration
 from regime_engine.config import DatabaseSettings
 from regime_engine.locking import compute_lock
-from regime_engine.medallion import _json_value, content_sha256, inference_history, sha256_file
+from regime_engine.medallion import (
+    _json_value,
+    content_sha256,
+    inference_history,
+    load_existing_estimate,
+    sha256_file,
+)
 from regime_engine.publisher import make_records, publish_models
 
 
@@ -742,6 +748,31 @@ def _seed_run(root: Path, run_id: str = "run-pair") -> Path:
     return directory
 
 
+def _publisher_gold_pair(root: Path, suffix: str, **updates):
+    gold, rows, _ = _gold_pair(suffix)
+    for k in (4, 5):
+        estimate_id = f"estimate-k{k}{suffix}"
+        gold[k][estimate_id] = replace(
+            gold[k][estimate_id], summary={**gold[k][estimate_id].summary, **updates}
+        )
+        payload = json.loads(rows[k][0].payload)
+        payload.update(updates)
+        rows[k][0] = replace(rows[k][0], payload=json.dumps(payload))
+    _seed_legacy_gold(root, gold, rows)
+    run_path = _seed_run(root, f"run-pair{suffix}") / "run.json"
+    run = json.loads(run_path.read_text())
+    run["estimate_ids"] = {str(k): f"estimate-k{k}{suffix}" for k in (4, 5)}
+    run_path.write_text(json.dumps(run))
+    models = {
+        k: load_existing_estimate(
+            root, f"estimate-k{k}{suffix}", {"estimate_id": f"estimate-k{k}{suffix}"}
+        )
+        for k in (4, 5)
+    }
+    assert all(value is not None for value in models.values())
+    return models
+
+
 def test_legacy_pair_is_resolved_from_verified_run_lineage(tmp_path: Path) -> None:
     gold, rows, _ = _gold_pair()
     for k in (4, 5):
@@ -1439,7 +1470,6 @@ def test_legacy_cutover_rejects_cascade_foreign_key_without_deleting_data(
 def test_fresh_009_publisher_upserts_stable_ids_and_cli_verifies(
     postgres_targets, tmp_path: Path, monkeypatch
 ) -> None:
-    gold, _, _ = _gold_pair()
     host = postgres_targets["expected"]
     migration_root = Path(__file__).resolve().parents[1] / "migrations"
     with _local_admin(host) as admin:
@@ -1463,10 +1493,9 @@ def test_fresh_009_publisher_upserts_stable_ids_and_cli_verifies(
     password.write_text("unused by local cluster")
     password.chmod(0o600)
     destination = DatabaseSettings(host, 5432, "regime_engine", "regime_writer", password)
-    models = {
-        k: (items[f"estimate-k{k}"].summary, items[f"estimate-k{k}"].inference)
-        for k, items in gold.items()
-    }
+    lake = tmp_path / "lake"
+    models = _publisher_gold_pair(lake, "-old")
+    replacement = _publisher_gold_pair(lake, "-new", publication_test_revision=2)
 
     def active_rows():
         with psycopg.connect(
@@ -1480,11 +1509,9 @@ def test_fresh_009_publisher_upserts_stable_ids_and_cli_verifies(
             }
 
     cutoff = date(2026, 11, 24)
-    publish_models(destination, "regime_engine", cutoff, models)
+    publish_models(destination, "regime_engine", cutoff, models, medallion_dir=lake)
     first = active_rows()
-    for summary, _ in models.values():
-        summary["publication_test_revision"] = 2
-    publish_models(destination, "regime_engine", cutoff, models)
+    publish_models(destination, "regime_engine", cutoff, replacement, medallion_dir=lake)
     second = active_rows()
     for k in (4, 5):
         ((previous_id, _, _, previous_published_at),) = first[k]
@@ -1495,6 +1522,10 @@ def test_fresh_009_publisher_upserts_stable_ids_and_cli_verifies(
         assert payload["publication_test_revision"] == 2
         assert not {"estimate_id", "estimate_ids", "record_sha256", "record_type"} & payload.keys()
 
+    gold = {
+        k: {replacement[k][0]["estimate_id"]: migration.GoldEstimate(*replacement[k])}
+        for k in (4, 5)
+    }
     monkeypatch.setattr(migration, "_load_gold", lambda _: gold)
     monkeypatch.setattr(
         migration_cli,
@@ -2377,7 +2408,6 @@ def test_date_keyed_preflight_rejects_weak_same_named_integrity_constraint(
 def test_publisher_k5_suppressing_trigger_rolls_back_k4_update(
     postgres_targets, tmp_path: Path
 ) -> None:
-    gold, _, _ = _gold_pair()
     host = postgres_targets["expected"]
     migration_root = Path(__file__).resolve().parents[1] / "migrations"
     with _local_admin(host) as admin:
@@ -2389,12 +2419,11 @@ def test_publisher_k5_suppressing_trigger_rolls_back_k4_update(
     password.write_text("unused by local cluster")
     password.chmod(0o600)
     destination = DatabaseSettings(host, 5432, "destination", "regime_writer", password)
-    models = {
-        k: (items[f"estimate-k{k}"].summary, items[f"estimate-k{k}"].inference)
-        for k, items in gold.items()
-    }
+    lake = tmp_path / "lake"
+    models = _publisher_gold_pair(lake, "-old")
+    changed = _publisher_gold_pair(lake, "-new", rollback_probe=True)
     day = date(2026, 11, 24)
-    publish_models(destination, "regime_engine", day, models)
+    publish_models(destination, "regime_engine", day, models, medallion_dir=lake)
     with _local_admin(host) as admin:
         before = {
             k: admin.execute(
@@ -2409,12 +2438,8 @@ def test_publisher_k5_suppressing_trigger_rolls_back_k4_update(
             CREATE TRIGGER suppress_k5 BEFORE INSERT ON regime_engine.k5
             FOR EACH ROW EXECUTE FUNCTION regime_engine.suppress_k5_insert();
         """)
-    changed = {
-        k: ({**summary, "model_id": f"{summary['model_id']}-new"}, states)
-        for k, (summary, states) in models.items()
-    }
     with pytest.raises(RuntimeError, match="K=5 publication readback"):
-        publish_models(destination, "regime_engine", day, changed)
+        publish_models(destination, "regime_engine", day, changed, medallion_dir=lake)
     with _local_admin(host) as admin:
         after = {
             k: admin.execute(
@@ -2508,3 +2533,368 @@ def test_migration_cli_logs_and_runs_summary_migration(monkeypatch, capsys, tmp_
 
     assert migration_cli.main() == 0
     assert '"already_summary_only": true' in capsys.readouterr().out
+
+
+def _runtime_migration_settings(tmp_path, host):
+    password = tmp_path / "password"
+    password.write_text("isolated cluster")
+    password.chmod(0o600)
+    return SimpleNamespace(
+        medallion_dir=tmp_path / "lake",
+        destination_schema="regime_engine",
+        destination=DatabaseSettings(host, 5432, "destination", "regime_writer", password),
+    )
+
+
+def _seed_date_keyed_pair(host, root, estimate_ids):
+    cutoff = date(2026, 11, 24)
+    with _local_admin(host) as admin:
+        _install_007(admin)
+        for k in (4, 5):
+            model = load_existing_estimate(root, estimate_ids[k], {"estimate_id": estimate_ids[k]})
+            assert model is not None
+            [(_, payload)] = make_records(*model, cutoff)
+            admin.execute(
+                f"INSERT INTO regime_engine.k{k} (as_of_date, payload, published_at) "
+                "VALUES (%s::date::timestamp AT TIME ZONE 'UTC', %s::jsonb, %s)",
+                (cutoff, json.dumps(payload), datetime(2026, 11, 27, tzinfo=UTC)),
+            )
+
+
+def test_migration_rejects_conflicting_runtime_candidates_before_receipt_repair(
+    postgres_targets, tmp_path, monkeypatch
+):
+    root = tmp_path / "lake"
+    gold, rows, _ = _gold_pair()
+    _seed_legacy_gold(root, gold, rows)
+    original = _seed_run(root)
+    sibling = _seed_run(root, "conflicting-runtime")
+    for directory, version in ((original, "3.14"), (sibling, "3.15")):
+        path = directory / "run.json"
+        record = json.loads(path.read_text())
+        record["lineage"]["python_version"] = version
+        path.write_text(json.dumps(record))
+    receipt = original / "publication.json"
+    receipt.write_text(json.dumps({"status": "published", "rows_per_table": {"4": 3, "5": 3}}))
+    host = postgres_targets["expected"]
+    _seed_date_keyed_pair(host, root, {k: f"estimate-k{k}" for k in (4, 5)})
+    settings = _runtime_migration_settings(tmp_path, host)
+    catalog = root / "gold/_metadata/regime_engine"
+    before_files = {
+        p.relative_to(catalog): p.read_bytes() for p in catalog.rglob("*") if p.is_file()
+    }
+    with _local_admin(host) as admin:
+        before_rows = migration._read_database_rows(admin, "regime_engine").rows
+    monkeypatch.setattr(
+        migration, "write_publication_receipt", lambda *args, **kwargs: pytest.fail("receipt write")
+    )
+    monkeypatch.setattr(
+        migration, "_write_preflight_archive", lambda *args, **kwargs: pytest.fail("archive write")
+    )
+
+    for apply in (False, True):
+        with pytest.raises(RuntimeError, match="inconsistent runtime_versions"):
+            migration.run_summary_migration(
+                settings, apply=apply, admin_container="expected", logger=logging.getLogger()
+            )
+        with _local_admin(host) as admin:
+            assert migration._read_database_rows(admin, "regime_engine").rows == before_rows
+        assert {
+            p.relative_to(catalog): p.read_bytes() for p in catalog.rglob("*") if p.is_file()
+        } == before_files
+    assert not migration._external_archive_root(root).exists()
+
+
+def test_migration_resolves_legacy_scalar_runtime_from_run_map(postgres_targets, tmp_path):
+    root = tmp_path / "lake"
+    gold, rows, _ = _gold_pair()
+    for k in (4, 5):
+        record = rows[k][0]
+        payload = json.loads(record.payload)
+        payload.pop("estimate_ids")
+        payload["python_version"] = "3.15"
+        rows[k][0] = replace(record, payload=json.dumps(payload))
+    _seed_legacy_gold(root, gold, rows)
+    run_path = _seed_run(root) / "run.json"
+    run = json.loads(run_path.read_text())
+    run["lineage"]["runtime_versions"] = {"python": "3.15"}
+    run_path.write_text(json.dumps(run))
+    loaded = migration._load_gold(root)
+    assert all("estimate_ids" not in loaded[k][f"estimate-k{k}"].summary for k in (4, 5))
+    assert migration._verify_published_rows(loaded, rows)[1:] == (6, False)
+    invalid = json.loads(run_path.read_text())
+    invalid["lineage"]["runtime_versions"]["python"] = "3.14"
+    run_path.write_text(json.dumps(invalid))
+    with pytest.raises(RuntimeError, match="pair IDs differ"):
+        migration._verify_published_rows(migration._load_gold(root), rows)
+    invalid = json.loads(json.dumps(run))
+    invalid["estimate_ids"]["5"] = "wrong-partner"
+    run_path.write_text(json.dumps(invalid))
+    with pytest.raises(RuntimeError, match="pair IDs differ"):
+        migration._verify_published_rows(migration._load_gold(root), rows)
+    run_path.write_text(json.dumps(run))
+    params = root / "gold/dataset_id=estimate-k4/params.json"
+    original_params = params.read_bytes()
+    params.write_bytes(original_params + b" ")
+    try:
+        with pytest.raises(RuntimeError, match="checksum"):
+            migration._load_gold(root)
+    finally:
+        params.write_bytes(original_params)
+    host = postgres_targets["expected"]
+    _seed_date_keyed_pair(host, root, {k: f"estimate-k{k}" for k in (4, 5)})
+    receipt = run_path.with_name("publication.json")
+    receipt.write_text(json.dumps({"status": "published", "rows_per_table": {"4": 3, "5": 3}}))
+    settings = _runtime_migration_settings(tmp_path, host)
+
+    dry = migration.run_summary_migration(
+        settings, apply=False, admin_container="expected", logger=logging.getLogger()
+    )
+    assert dry == migration.MigrationSummary(2, 2, 0, 1, 1, True)
+    applied = migration.run_summary_migration(
+        settings, apply=True, admin_container="expected", logger=logging.getLogger()
+    )
+    assert applied == dry
+    assert json.loads(receipt.read_text())["rows_per_table"] == {"4": 1, "5": 1}
+
+
+def test_runtime_candidate_check_is_scoped_to_selected_publication(tmp_path):
+    root = tmp_path / "lake"
+    snapshots = {}
+    for suffix in ("-old", "-new"):
+        gold, rows, _ = _gold_pair(suffix)
+        _seed_legacy_gold(root, gold, rows)
+        run_path = _seed_run(root, f"run{suffix}") / "run.json"
+        run = json.loads(run_path.read_text())
+        run["estimate_ids"] = {str(k): f"estimate-k{k}{suffix}" for k in (4, 5)}
+        if suffix == "-old":
+            run["lineage"]["python_version"] = "3.14"
+        run_path.write_text(json.dumps(run))
+        snapshots[suffix] = rows
+    old = json.loads((root / "gold/_metadata/regime_engine/run_id=run-old/run.json").read_text())
+    old["run_id"] = "run-old-sibling"
+    old["lineage"]["python_version"] = "3.15"
+    sibling = root / "gold/_metadata/regime_engine/run_id=run-old-sibling"
+    sibling.mkdir()
+    (sibling / "run.json").write_text(json.dumps(old))
+    rows = {
+        k: snapshots["-old"][k]
+        + [
+            replace(row, published_at=datetime(2026, 11, 28, tzinfo=UTC))
+            for row in snapshots["-new"][k]
+        ]
+        for k in (4, 5)
+    }
+    gold = migration._load_gold(root)
+    staged, _, _ = migration._verify_published_rows(gold, rows)
+    with pytest.raises(RuntimeError, match="inconsistent runtime_versions"):
+        migration._validate_published_pair_candidates(
+            root, gold, migration._publication_pairs(gold, staged)
+        )
+    selected = migration._select_latest_pairs_per_date(gold, staged)
+    assert set(selected[4]) == {"estimate-k4-new"}
+    migration._validate_published_pair_candidates(
+        root, gold, migration._publication_pairs(gold, selected)
+    )
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [
+        "run_cutoff",
+        "run_pair",
+        "run_id",
+        "receipt_cutoff",
+        "receipt_pair",
+        "receipt_run_id",
+        "missing_run",
+    ],
+)
+def test_selected_receipt_rejects_conflicting_directory_binding_before_any_write(
+    tmp_path, monkeypatch, defect
+):
+    root = tmp_path / "lake"
+    pair = {"4": "estimate-k4", "5": "estimate-k5"}
+    pairs = {(pair["4"], pair["5"]): "2026-11-24"}
+    first = _seed_run(root, "a-valid")
+    (first / "publication.json").write_text(
+        json.dumps({"status": "published", "rows_per_table": {"4": 3, "5": 3}})
+    )
+    directory = _seed_run(root, "z-stale")
+    run_path = directory / "run.json"
+    run = json.loads(run_path.read_text())
+    receipt = {
+        "status": "published",
+        "run_id": "z-stale",
+        "estimate_ids": pair.copy(),
+        "as_of_date": "2026-11-24",
+        "rows_per_table": {"4": 3, "5": 3},
+    }
+    if defect == "run_cutoff":
+        run["as_of_date"] = "2026-12-01"
+    elif defect == "run_pair":
+        run["estimate_ids"]["5"] = "other-k5"
+    elif defect == "run_id":
+        run["run_id"] = "other"
+    elif defect == "receipt_cutoff":
+        receipt["as_of_date"] = "2026-12-01"
+    elif defect == "receipt_pair":
+        receipt["estimate_ids"]["5"] = "other-k5"
+    elif defect == "receipt_run_id":
+        receipt["run_id"] = "other"
+    if defect == "missing_run":
+        run_path.unlink()
+    else:
+        run_path.write_text(json.dumps(run))
+    (directory / "publication.json").write_text(json.dumps(receipt))
+    catalog = root / "gold/_metadata/regime_engine"
+    before = {p.relative_to(catalog): p.read_bytes() for p in catalog.rglob("*") if p.is_file()}
+    monkeypatch.setattr(migration, "_archive_gold_file", lambda *args: pytest.fail("archive write"))
+    monkeypatch.setattr(
+        migration, "write_publication_receipt", lambda *args: pytest.fail("receipt write")
+    )
+    with pytest.raises(RuntimeError, match="receipt"):
+        migration._reconcile_publication_receipts(root, pairs)
+    assert {
+        p.relative_to(catalog): p.read_bytes() for p in catalog.rglob("*") if p.is_file()
+    } == before
+
+
+@pytest.mark.parametrize("defect", ["stale_cutoff", "foreign_run_claim"])
+def test_migration_rejects_receipt_bound_to_another_cutoff_before_repair(
+    postgres_targets, tmp_path, monkeypatch, defect
+):
+    root = tmp_path / "lake"
+    gold, rows, _ = _gold_pair()
+    _seed_legacy_gold(root, gold, rows)
+    valid = _seed_run(root, "a-valid")
+    (valid / "publication.json").write_text(
+        json.dumps({"status": "published", "rows_per_table": {"4": 3, "5": 3}})
+    )
+    stale = _seed_run(root, "z-stale")
+    path = stale / "run.json"
+    record = json.loads(path.read_text())
+    record["as_of_date"] = "2026-12-01"
+    if defect == "foreign_run_claim":
+        record["estimate_ids"] = {"4": "foreign-k4", "5": "foreign-k5"}
+        record["as_of_date"] = "2026-11-24"
+    path.write_text(json.dumps(record))
+    (stale / "publication.json").write_text(
+        json.dumps(
+            {
+                "status": "published",
+                "estimate_ids": (
+                    None
+                    if defect == "foreign_run_claim"
+                    else {"4": "estimate-k4", "5": "estimate-k5"}
+                ),
+                "run_id": "a-valid" if defect == "foreign_run_claim" else "z-stale",
+                "as_of_date": "2026-11-24",
+                "rows_per_table": {"4": 3, "5": 3},
+            }
+        )
+    )
+    host = postgres_targets["expected"]
+    _seed_date_keyed_pair(host, root, {k: f"estimate-k{k}" for k in (4, 5)})
+    settings = _runtime_migration_settings(tmp_path, host)
+    catalog = root / "gold/_metadata/regime_engine"
+    before = {p.relative_to(catalog): p.read_bytes() for p in catalog.rglob("*") if p.is_file()}
+    with _local_admin(host) as admin:
+        rows = migration._read_database_rows(admin, "regime_engine").rows
+    monkeypatch.setattr(
+        migration, "write_publication_receipt", lambda *args: pytest.fail("receipt write")
+    )
+    for apply in (False, True):
+        with pytest.raises(RuntimeError, match="receipt.*contradicts"):
+            migration.run_summary_migration(
+                settings, apply=apply, admin_container="expected", logger=logging.getLogger()
+            )
+        with _local_admin(host) as admin:
+            assert migration._read_database_rows(admin, "regime_engine").rows == rows
+        assert {
+            p.relative_to(catalog): p.read_bytes() for p in catalog.rglob("*") if p.is_file()
+        } == before
+    assert not migration._external_archive_root(root).exists()
+
+
+@pytest.mark.parametrize("missing_k", [(4, 5), (4,), (5,)])
+def test_migration_accepts_verified_run_only_code_hash_and_rejects_conflicts(
+    postgres_targets, tmp_path, missing_k
+):
+    root = tmp_path / "lake"
+    gold, rows, _ = _gold_pair()
+    for k in missing_k:
+        row = rows[k][0]
+        payload = json.loads(row.payload)
+        payload.pop("code_sha256")
+        payload.pop("estimate_ids")
+        rows[k][0] = replace(row, payload=json.dumps(payload))
+    _seed_legacy_gold(root, gold, rows)
+    run_path = _seed_run(root) / "run.json"
+    run = json.loads(run_path.read_text())
+    run["code_sha256"] = run["lineage"].pop("code_sha256")
+    run_path.write_text(json.dumps(run))
+    loaded = migration._load_gold(root)
+    assert migration._verify_published_rows(loaded, rows)[1:] == (6, False)
+    host = postgres_targets["expected"]
+    _seed_date_keyed_pair(host, root, {k: f"estimate-k{k}" for k in (4, 5)})
+    receipt = run_path.with_name("publication.json")
+    receipt.write_text(json.dumps({"status": "published", "rows_per_table": {"4": 3, "5": 3}}))
+    sibling = _seed_run(root, "conflicting-code")
+    sibling_path = sibling / "run.json"
+    conflict = json.loads(sibling_path.read_text())
+    conflict["lineage"].pop("code_sha256")
+    conflict["code_sha256"] = "wrong-code"
+    sibling_path.write_text(json.dumps(conflict))
+    settings = _runtime_migration_settings(tmp_path, host)
+    catalog = root / "gold/_metadata/regime_engine"
+    before = {p.relative_to(catalog): p.read_bytes() for p in catalog.rglob("*") if p.is_file()}
+    with _local_admin(host) as admin:
+        before_rows = migration._read_database_rows(admin, "regime_engine").rows
+    with pytest.raises(RuntimeError, match="inconsistent code_sha256"):
+        migration.run_summary_migration(
+            settings, apply=True, admin_container="expected", logger=logging.getLogger()
+        )
+    with _local_admin(host) as admin:
+        assert migration._read_database_rows(admin, "regime_engine").rows == before_rows
+    assert {
+        p.relative_to(catalog): p.read_bytes() for p in catalog.rglob("*") if p.is_file()
+    } == before
+    assert json.loads(receipt.read_text())["rows_per_table"] == {"4": 3, "5": 3}
+    conflict["code_sha256"] = run["code_sha256"]
+    sibling_path.write_text(json.dumps(conflict))
+    result = migration.run_summary_migration(
+        settings, apply=True, admin_container="expected", logger=logging.getLogger()
+    )
+    assert result == migration.MigrationSummary(2, 2, 0, 1, 1, True)
+    assert json.loads(receipt.read_text())["rows_per_table"] == {"4": 1, "5": 1}
+
+
+@pytest.mark.parametrize("null_fields", [False, True])
+def test_selected_receipt_accepts_omitted_legacy_fields(tmp_path, null_fields):
+    root = tmp_path / "lake"
+    directory = _seed_run(root)
+    receipt = {"status": "published", "rows_per_table": {"4": 3, "5": 3}}
+    if null_fields:
+        receipt.update(run_id=None, estimate_ids=None, as_of_date=None)
+    (directory / "publication.json").write_text(json.dumps(receipt))
+    pairs = {("estimate-k4", "estimate-k5"): "2026-11-24"}
+    selected = migration._selected_publication_receipts(root, pairs)
+    assert len(selected) == 1 and selected[0][1] == "run-pair"
+
+
+def test_receipt_index_scopes_malformed_evidence_to_selected_pair(tmp_path):
+    root = tmp_path / "lake"
+    active = _seed_run(root, "active")
+    (active / "publication.json").write_text(json.dumps({"status": "published"}))
+    unrelated = _seed_run(root, "unrelated")
+    run_path = unrelated / "run.json"
+    run = json.loads(run_path.read_text())
+    run["estimate_ids"] = {"4": "other-k4", "5": "other-k5"}
+    run_path.write_text(json.dumps(run))
+    (unrelated / "publication.json").write_text("{")
+    pairs = {("estimate-k4", "estimate-k5"): "2026-11-24"}
+    assert len(migration._selected_publication_receipts(root, pairs)) == 1
+    (active / "publication.json").write_text("{")
+    with pytest.raises(RuntimeError, match="receipt.*invalid"):
+        migration._selected_publication_receipts(root, pairs)

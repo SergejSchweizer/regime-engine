@@ -166,7 +166,14 @@ def _atomic_joblib(path: Path, value: Any) -> None:
         raise
 
 
-def _update_manifest(root: Path, layer: str, run_id: str, records: list[dict[str, Any]]) -> Path:
+def _update_manifest(
+    root: Path,
+    layer: str,
+    run_id: str,
+    records: list[dict[str, Any]],
+    *,
+    validate_legacy: Callable[[pd.DataFrame], None] | None = None,
+) -> Path:
     path = root / layer / "_metadata" / "regime_engine" / f"run_id={run_id}" / "manifest.parquet"
     current: dict[str, dict[str, Any]] = {}
     if path.exists():
@@ -183,9 +190,144 @@ def _update_manifest(root: Path, layer: str, run_id: str, records: list[dict[str
         set(output["record_type"]) != {"summary"}
         or _LEGACY_INFERENCE_SCHEMA in set(output["schema_version"])
     ):
-        raise RuntimeError(f"Gold catalog requires verified reconciliation: {path}")
+        if validate_legacy is None:
+            raise RuntimeError(f"Gold catalog requires verified reconciliation: {path}")
+        validate_legacy(output)
     _replace_manifest(path, output)
     return path
+
+
+def _verify_legacy_run_catalog(
+    root: Path,
+    run_id: str,
+    as_of_date: date,
+    estimate_ids: Mapping[int, str],
+    source_sha256: str,
+    lineage: Mapping[str, Any],
+    catalog: pd.DataFrame,
+    contexts: Mapping[int, StateIdentityContext],
+) -> None:
+    legacy_rows = catalog.loc[
+        (catalog["record_type"] != "summary")
+        | (catalog["schema_version"] == _LEGACY_INFERENCE_SCHEMA)
+    ]
+    for estimate_id in set(legacy_rows["estimate_id"]):
+        rows = catalog.loc[catalog["estimate_id"] == estimate_id]
+        ks = set(rows["k"])
+        if len(ks) != 1:
+            raise RuntimeError("Legacy Gold catalog has inconsistent K")
+        k = next(iter(ks))
+        if k not in estimate_ids or estimate_ids[k] != estimate_id:
+            raise RuntimeError("Legacy Gold catalog has an unexpected estimate")
+        expected = {
+            "estimate_id": estimate_id,
+            "as_of_date": as_of_date.isoformat(),
+            "k": k,
+            "source_sha256": source_sha256,
+        }
+        for key in ("feature_policy_sha256", "model_config_sha256"):
+            if lineage.get(key) is not None:
+                expected[key] = lineage[key]
+        feature_hash = lineage.get("feature_tuple_sha256_by_k", {}).get(str(k))
+        if feature_hash is not None:
+            expected["feature_tuple_sha256"] = feature_hash
+        if "computation_generation" in lineage:
+            expected["computation_generation"] = lineage["computation_generation"]
+        if "state_identity_effective_digests" in lineage:
+            expected["state_identity_effective_digests"] = lineage[
+                "state_identity_effective_digests"
+            ]
+        loaded = load_existing_estimate(
+            root,
+            estimate_id,
+            expected,
+            legacy_summary_source_sha256=lineage.get("source_sha256_by_k", {}).get(str(k)),
+            state_identity_context=contexts.get(k),
+        )
+        if loaded is None:
+            raise RuntimeError(f"Legacy Gold catalog estimate is missing: {estimate_id}")
+        summary, _ = loaded
+        declared_code = lineage.get("code_sha256")
+        if declared_code is not None:
+            stored_code = summary.get("code_sha256")
+            if stored_code is not None and stored_code != declared_code:
+                raise RuntimeError(f"Legacy Gold has inconsistent code_sha256: {estimate_id}")
+            if stored_code is None:
+                run_path = root / "gold/_metadata/regime_engine" / f"run_id={run_id}/run.json"
+                try:
+                    run = json.loads(run_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError) as exc:
+                    raise RuntimeError("Legacy Gold lacks verified run code lineage") from exc
+                run_lineage = run.get("lineage") if isinstance(run, dict) else None
+                declarations = (
+                    [run.get("code_sha256"), run_lineage.get("code_sha256")]
+                    if isinstance(run_lineage, dict)
+                    else []
+                )
+                source_declarations = (
+                    [run.get("source_sha256"), run_lineage.get("source_sha256")]
+                    if isinstance(run_lineage, dict)
+                    else []
+                )
+                if (
+                    not isinstance(run_lineage, dict)
+                    or run.get("run_id") != run_id
+                    or run.get("as_of_date") != as_of_date.isoformat()
+                    or run.get("estimate_ids")
+                    != {str(key): value for key, value in estimate_ids.items()}
+                    or not any(value == source_sha256 for value in source_declarations)
+                    or any(
+                        value is not None and value != source_sha256
+                        for value in source_declarations
+                    )
+                    or not any(value == declared_code for value in declarations)
+                    or any(value is not None and value != declared_code for value in declarations)
+                ):
+                    raise RuntimeError("Legacy Gold has inconsistent run code lineage")
+        if summary.get(
+            "estimate_ids", {str(key): value for key, value in estimate_ids.items()}
+        ) != {str(key): value for key, value in estimate_ids.items()}:
+            raise RuntimeError(f"Legacy Gold catalog partner IDs differ: {estimate_id}")
+        manifest_path = root / summary["gold_estimate_manifest_path"]
+        if sha256_file(manifest_path) != summary["gold_estimate_manifest_sha256"]:
+            raise RuntimeError(f"Legacy Gold manifest changed after verification: {estimate_id}")
+        manifest = pd.read_parquet(manifest_path)
+        if sha256_file(manifest_path) != summary["gold_estimate_manifest_sha256"]:
+            raise RuntimeError(f"Legacy Gold manifest changed while reading: {estimate_id}")
+        if len(rows) != len(manifest) or set(rows["path"]) != set(manifest["path"]):
+            raise RuntimeError(f"Legacy Gold catalog artifacts differ: {estimate_id}")
+        expected_rows = {row["path"]: row for row in manifest.to_dict(orient="records")}
+        actual_roles = gold_artifact_types(rows).tolist()
+        expected_roles = dict(zip(manifest["path"], gold_artifact_types(manifest), strict=True))
+        fields = (
+            "estimate_id",
+            "k",
+            "record_type",
+            "schema_version",
+            "sha256",
+            "row_count",
+            "source_sha256",
+            "feature_tuple_sha256",
+        )
+        for row, role in zip(rows.to_dict(orient="records"), actual_roles, strict=True):
+            expected_row = expected_rows[row["path"]]
+            if (
+                row.get("run_id") != run_id
+                or role != expected_roles[row["path"]]
+                or any(row.get(field) != expected_row.get(field) for field in fields)
+                or (
+                    pd.notna(row.get("gold_estimate_manifest_sha256"))
+                    and row["gold_estimate_manifest_sha256"]
+                    != summary["gold_estimate_manifest_sha256"]
+                )
+                or (
+                    pd.notna(row.get("gold_estimate_manifest_path"))
+                    and row["gold_estimate_manifest_path"] != summary["gold_estimate_manifest_path"]
+                )
+            ):
+                raise RuntimeError(
+                    f"Legacy Gold catalog differs from verified manifest: {estimate_id}"
+                )
 
 
 def _replace_manifest(path: Path, output: pd.DataFrame, *, preserve_previous: bool = False) -> None:
@@ -934,12 +1076,17 @@ def write_medallion(
     state_identity_by_k: Mapping[int, Mapping[str, Any] | StateIdentityBuilder] | None = None,
     expected_state_identity_by_k: Mapping[int, StateIdentityExpectations] | None = None,
     state_identity_context_by_k: Mapping[int, StateIdentityContext] | None = None,
+    catalog_state_identity_context_by_k: Mapping[int, StateIdentityContext] | None = None,
+    run_metadata_lineage: Mapping[str, Any] | None = None,
 ) -> tuple[Path, dict[int, dict[str, Any]]]:
     """Write immutable snapshots, optionally adding identity mappings by K.
 
     A builder receives a copy of the assembled summary, including inference and
     lineage. Its returned mapping is stored in the existing summary artifacts.
     """
+    for declared_lineage in (lineage, run_metadata_lineage or {}):
+        if "code_sha256" in declared_lineage and declared_lineage["code_sha256"] != code_sha256:
+            raise ValueError("Declared code_sha256 differs from the fitted code")
     identities = state_identity_by_k or {}
     expectations = expected_state_identity_by_k or {}
     contexts = state_identity_context_by_k or {}
@@ -955,6 +1102,7 @@ def write_medallion(
         summary.update(
             {key: value for key, value in lineage.items() if key != "source_sha256_by_k"}
         )
+        summary["code_sha256"] = code_sha256
         summary["model_config"] = lineage.get("model_config", model_configuration())
         summary["inference"] = inference_history(inference)
         summary["inference_sha256"] = summary["inference"]["sha256"]
@@ -1164,7 +1312,22 @@ def write_medallion(
         summary.update(estimate_manifest_reference(root, estimate_ids[k]))
 
     _update_manifest(root, "silver", run_id, silver_records)
-    _update_manifest(root, "gold", run_id, gold_records)
+    _update_manifest(
+        root,
+        "gold",
+        run_id,
+        gold_records,
+        validate_legacy=lambda catalog: _verify_legacy_run_catalog(
+            root,
+            run_id,
+            as_of_date,
+            estimate_ids,
+            source_sha256,
+            lineage,
+            catalog,
+            catalog_state_identity_context_by_k or {},
+        ),
+    )
     run_metadata = {
         "run_id": run_id,
         "as_of_date": as_of_date.isoformat(),
@@ -1176,7 +1339,9 @@ def write_medallion(
         "source_sha256": source_sha256,
         "bronze_snapshot_run_id": lineage.get("bronze_snapshot_run_id"),
         "bronze_source_snapshot_sha256": lineage.get("bronze_source_snapshot_sha256"),
-        "lineage": _json_value(lineage),
+        "lineage": _json_value(
+            run_metadata_lineage if run_metadata_lineage is not None else lineage
+        ),
         "source_vintage_mode": "retrospective_current_snapshot",
         "source_vintage_note": (
             "macro_loader retains one current value per observation. Historical revisions "
@@ -1198,6 +1363,7 @@ def write_medallion(
         run_metadata["completed_ks"] = sorted(
             set(previous.get("completed_ks", [])) | set(run_metadata["completed_ks"])
         )
+        run_metadata = {**previous, **run_metadata}
     _replace_run_json(run_metadata_path, canonical_json(run_metadata), preserve_previous=False)
     return root, summaries
 
@@ -1823,6 +1989,7 @@ def write_run_status(
     lineage: dict[str, Any],
     *,
     preserve_previous: bool = False,
+    preserve_declarations: bool = False,
 ) -> None:
     path = root / "gold" / "_metadata" / "regime_engine" / f"run_id={run_id}" / "run.json"
     record = {
@@ -1837,6 +2004,11 @@ def write_run_status(
         "source_sha256": lineage.get("source_sha256"),
         "images_created": False,
     }
+    if preserve_declarations and path.exists():
+        previous = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(previous, dict):
+            raise RuntimeError(f"Gold run metadata is invalid: {path}")
+        record = {**previous, **record}
     _replace_run_json(
         path, canonical_json(_json_value(record)), preserve_previous=preserve_previous
     )
