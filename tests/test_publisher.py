@@ -8,10 +8,16 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+import psycopg
 import pytest
+from test_identity_rollout_rehearsal import _connect, _rows
+from test_identity_rollout_rehearsal import _settings as _database_settings
+from test_identity_rollout_rehearsal import cluster as cluster
+from test_summary_migration import _gold_pair, _seed_legacy_gold, _seed_run
 
 import regime_engine.publisher as publisher
 from regime_engine.config import DatabaseSettings
+from regime_engine.medallion import load_existing_estimate
 
 
 def _settings(tmp_path: Path) -> DatabaseSettings:
@@ -154,43 +160,106 @@ def test_make_records_strips_postgres_metadata_but_keeps_inference_integrity() -
     assert payload["inference_sha256"] == payload["inference"]["sha256"]
 
 
-def test_publish_atomically_replaces_date_pair_and_uses_date_only_key(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    db = _Database()
-    day = date(2026, 2, 3)
-    old = ({"old": True}, datetime(2026, 1, 1, tzinfo=UTC))
-    db.rows["k4"][day] = old
-    db.rows["k5"][day] = old
-    monkeypatch.setattr(publisher.psycopg, "connect", db.connect)
+def _verified_generations(root):
+    lake = root / "lake"
+    result = {}
+    for suffix in ("-old", "-new"):
+        gold, rows, _ = _gold_pair(suffix)
+        _seed_legacy_gold(lake, gold, rows)
+        run_dir = _seed_run(lake, f"run{suffix}")
+        metadata_path = run_dir / "run.json"
+        metadata = json.loads(metadata_path.read_text())
+        metadata["estimate_ids"] = {str(k): f"estimate-k{k}{suffix}" for k in (4, 5)}
+        metadata_path.write_text(json.dumps(metadata))
+        result[suffix] = {
+            k: load_existing_estimate(
+                lake, f"estimate-k{k}{suffix}", {"estimate_id": f"estimate-k{k}{suffix}"}
+            )
+            for k in (4, 5)
+        }
+        assert all(item is not None for item in result[suffix].values())
+    return lake, result
 
-    publisher.publish_models(_settings(tmp_path), "regime_engine", day, _models())
 
-    assert db.commits == 1 and db.rollbacks == 0
-    assert all(set(db.rows[k]) == {day} for k in ("k4", "k5"))
-    assert db.rows["k4"][day][0] != {"old": True}
-    assert db.rows["k4"][day][1] == db.rows["k5"][day][1]
-    sql_text = " ".join(call[0] for call in db.calls)
-    assert "as_of_date" in sql_text and "estimate_id" not in sql_text
-    assert "AT TIME ZONE 'UTC'" in sql_text
+def test_publish_atomically_replaces_date_pair_and_uses_date_only_key(cluster) -> None:
+    root, socket = cluster
+    settings = _database_settings(root, socket)
+    lake, generations = _verified_generations(root)
+    day = date(2026, 11, 24)
+    publisher.publish_models(
+        settings.destination,
+        settings.destination_schema,
+        day,
+        generations["-old"],
+        medallion_dir=lake,
+    )
+    with _connect(settings.destination) as writer:
+        before = _rows(writer, day)
+        publisher.publish_models(
+            settings.destination,
+            settings.destination_schema,
+            day,
+            generations["-new"],
+            medallion_dir=lake,
+        )
+        after = _rows(writer, day)
+    for k in (4, 5):
+        [(old_id, old_date, old_payload, _)] = before[k]
+        [(new_id, new_date, new_payload, _)] = after[k]
+        assert new_id == old_id and new_date == old_date
+        assert new_payload != old_payload
+        assert f"estimate-k{k}-new" in new_payload["gold_estimate_manifest_path"]
+    assert after[4][0][3] == after[5][0][3]
 
 
-def test_publish_rolls_back_both_tables_if_second_insert_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    db = _Database()
-    day = date(2026, 2, 3)
-    old = ({"old": True}, datetime(2026, 1, 1, tzinfo=UTC))
-    db.rows["k4"][day] = old
-    db.rows["k5"][day] = old
-    db.fail_table = "k5"
-    monkeypatch.setattr(publisher.psycopg, "connect", db.connect)
+def test_publish_rolls_back_both_tables_if_second_insert_fails(cluster) -> None:
+    root, socket = cluster
+    settings = _database_settings(root, socket)
+    lake, generations = _verified_generations(root)
+    day = date(2026, 11, 24)
+    publisher.publish_models(
+        settings.destination,
+        settings.destination_schema,
+        day,
+        generations["-old"],
+        medallion_dir=lake,
+    )
+    with (
+        _connect(settings.destination, admin=True) as admin,
+        _connect(settings.destination) as writer,
+    ):
+        before = _rows(writer, day)
+        admin.execute(
+            """
+            CREATE FUNCTION regime_engine.fail_test_k5() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF EXISTS (SELECT FROM regime_engine.k4
+                           WHERE as_of_date=NEW.as_of_date
+                             AND payload->>'gold_estimate_manifest_path'
+                                 LIKE '%estimate-k4-new%') THEN
+                    RAISE EXCEPTION 'K5 rejected after K4 replacement';
+                END IF;
+                RAISE EXCEPTION 'K4 was not replaced before K5';
+            END $$
+            """
+        )
+        admin.execute("""CREATE TRIGGER fail_test_k5 BEFORE INSERT ON regime_engine.k5
+                         FOR EACH ROW EXECUTE FUNCTION regime_engine.fail_test_k5()""")
+        with pytest.raises(psycopg.Error, match="K5 rejected after K4 replacement"):
+            publisher.publish_models(
+                settings.destination,
+                settings.destination_schema,
+                day,
+                generations["-new"],
+                medallion_dir=lake,
+            )
+        assert _rows(writer, day) == before
 
-    with pytest.raises(RuntimeError, match="injected insert failure"):
-        publisher.publish_models(_settings(tmp_path), "regime_engine", day, _models())
 
-    assert db.rollbacks == 1 and db.commits == 0
-    assert db.rows["k4"][day] == old and db.rows["k5"][day] == old
+def test_publish_requires_gold_root_before_database_access(tmp_path, monkeypatch):
+    monkeypatch.setattr(publisher.psycopg, "connect", lambda **_: pytest.fail("database access"))
+    with pytest.raises(ValueError, match="verified Gold root"):
+        publisher.publish_models(_settings(tmp_path), "regime_engine", date(2026, 2, 3), _models())
 
 
 def test_publish_rejects_single_k_before_database_access(tmp_path: Path) -> None:

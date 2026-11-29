@@ -2131,3 +2131,63 @@ def test_fresh_partner_rejects_conflicting_run_code_before_artifacts(
     assert w.latest(9 - cached_k, w.disabled)["failed_cutoffs"] == 1
     assert w.fits == [cached_k] and w.db.commits == 0
     assert {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("affected", ["target", "active"])
+@pytest.mark.parametrize("defect", ["wrong_run_id", "foreign_claim"])
+def test_direct_retry_rejects_receipt_conflict_before_any_write(annotated, affected, defect):
+    w, run_a, _, _ = annotated
+    root = w.settings.medallion_dir
+    rows_a = deepcopy(w.db.rows)
+    assert (
+        pipeline.run_tuesday_backfill(w.settings, CUTOFF, CUTOFF, 1)["newly_published_cutoffs"] == 1
+    )
+    catalog = root / "gold/_metadata/regime_engine"
+    records = [json.loads(path.read_text()) for path in catalog.glob("run_id=*/run.json")]
+    run_b = next(
+        record
+        for record in records
+        if record.get("as_of_date") == CUTOFF.isoformat() and record["run_id"] != run_a["run_id"]
+    )
+    w.db.rows = rows_a
+    selected = run_b if affected == "target" else run_a
+    directory = catalog / f"run_id={selected['run_id']}"
+    receipt_path = directory / "publication.json"
+    receipt = json.loads(receipt_path.read_text())
+    if defect == "wrong_run_id":
+        receipt["run_id"] = "wrong-run"
+        receipt_path.write_text(json.dumps(receipt))
+    else:
+        foreign = deepcopy(selected)
+        foreign["run_id"] = "foreign-retry-receipt"
+        foreign["estimate_ids"] = {"4": "foreign-k4", "5": "foreign-k5"}
+        foreign["lineage"]["estimate_ids"] = foreign["estimate_ids"]
+        foreign_dir = catalog / "run_id=foreign-retry-receipt"
+        foreign_dir.mkdir()
+        (foreign_dir / "run.json").write_text(json.dumps(foreign))
+        receipt.update(run_id=selected["run_id"], estimate_ids=None)
+        (foreign_dir / "publication.json").write_text(json.dumps(receipt))
+    before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    archive = medallion._external_archive_root(root)
+    archived = {p.relative_to(archive): p.read_bytes() for p in archive.rglob("*") if p.is_file()}
+    commits = w.db.commits
+
+    with pytest.raises(RuntimeError, match="receipt.*contradicts"):
+        pipeline.retry_publication(w.settings, run_b["run_id"])
+    assert w.db.rows == rows_a and w.db.commits == commits
+    assert {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
+    assert {
+        p.relative_to(archive): p.read_bytes() for p in archive.rglob("*") if p.is_file()
+    } == archived
+
+
+def test_direct_retry_accepts_null_legacy_receipt_identity(annotated):
+    w, run, _, _ = annotated
+    root = w.settings.medallion_dir
+    path = root / "gold/_metadata/regime_engine" / f"run_id={run['run_id']}/publication.json"
+    receipt = json.loads(path.read_text())
+    receipt.update(run_id=None, estimate_ids=None, as_of_date=None)
+    path.write_text(json.dumps(receipt))
+    overlays = _overlays(w.db)
+    assert pipeline.retry_publication(w.settings, run["run_id"])["published"]
+    assert _overlays(w.db) == overlays
