@@ -59,7 +59,7 @@ Store numeric arrays and time series as typed Parquet; nested metadata as canoni
 
 Use **one database** named `regime_engine`, schema `regime_engine`, and two tables: `k4` and `k5` (unquoted PostgreSQL identifiers, therefore lowercase). Connect with role `regime_writer`; load its password only from a protected secret file. Host/port default to `10.10.1.3:54321`, TLS disabled, configurable for deployment. Admin-run migrations create the schema and tables, then grant schema `USAGE` and table `SELECT, INSERT, UPDATE` for date-keyed upserts to the runtime role. Migration 008 also grants `SELECT` on the two identity sequences for CLI position checks. This does not grant sequence `USAGE` or `nextval`. Never place a password in this repository, generated config, or logs.
 
-In the migration 008 schema, each active table stores one summary per UTC cutoff in `as_of_date`, `payload`, and `published_at`, with a table-local identity `id` as the primary key and a unique UTC-midnight `as_of_date`. Republishing a date preserves its ID. Estimate identities and artifact hashes remain in Gold, and the published summary omits `estimate_id`, `record_sha256`, and `record_type` fields. Verify both Gold estimates and upsert K4/K5 in one transaction per cutoff; a failed member rolls back the pair.
+Each active table stores one summary per UTC cutoff in `as_of_date`, `payload`, and `published_at`, with a table-local identity `id` as the primary key and a unique UTC-midnight `as_of_date`. Migration 008 places `id` last and migration 009 places it first. Republishing a date preserves its ID. Estimate identities and artifact hashes remain in Gold, and the published summary omits `estimate_id`, `record_sha256`, and `record_type` fields. Verify both Gold estimates and upsert K4/K5 in one transaction per cutoff; a failed member rolls back the pair.
 
 ## 6. Atomic implementation work
 
@@ -102,6 +102,10 @@ Validate and privately archive every pre-migration PostgreSQL row against checks
 ### RE-010 — Local summary IDs — deployed 2026-11-29
 
 Each active table has an independent `BIGINT GENERATED ALWAYS AS IDENTITY` primary key and a unique UTC-midnight publication date. Migration 008 backfilled IDs transactionally and grants `regime_writer` sequence `SELECT` for CLI position verification, without `USAGE` or `nextval`. The database still has exactly two tables and no foreign keys. Deployment verification retained all 882 rows per table and matched the pre-migration date, payload, and publication-time digests; IDs are unique from 1 through 882 in each table.
+
+### RE-011 — ID-first summary columns — implementation ready for deployment
+
+Migration 009 rebuilds K4 and K5 atomically to place `id` at physical position 1. It copies every row with its existing ID, restores the locked identity sequence states, and preserves ownership, constraints, and supported ACLs with their original grantors. The rebuild rejects metadata it cannot preserve, including logical replication membership, automatic extension dependencies, non-default index tablespaces, and grants on internal TOAST relations or identity sequence columns. The CLI verifies complete 008 and 009 installations during the rollout, including effective writer sequence privileges. Production cutover and verification remain pending.
 
 ## 7. Acceptance
 
