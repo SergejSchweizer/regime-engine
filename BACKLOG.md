@@ -1,6 +1,6 @@
 # Regime Engine — Compute-Only Backlog
 
-Status: all implementation PRs are merged; implementation, acceptance tests, full Tuesday backfill, and PostgreSQL/Gold population audits are complete. Sequential K4/K5 cron entries are active.
+Status: RE-001 through RE-011 are deployed; implementation, acceptance tests, full Tuesday backfill, and PostgreSQL/Gold population audits are complete. Sequential K4/K5 cron entries are active. RE-012 through RE-018 are proposed, unimplemented PRs for persistent state identity and English regime labels.
 Scope: point-in-time estimates for every Tuesday starting 2010-01-05, K=4 and K=5 with fixed local feature lists, expanding windows ending at each `available_at` cutoff, Gold medallion persistence, and PostgreSQL publication. There is no model evaluation, holdout/OOS split, feature selection, model ranking, or image generation.
 
 ## 1. Target behavior
@@ -106,6 +106,84 @@ Each active table has an independent `BIGINT GENERATED ALWAYS AS IDENTITY` prima
 ### RE-011 — ID-first summary columns — deployed 2026-11-29
 
 Migration 009 rebuilds K4 and K5 atomically to place `id` at physical position 1. It copies every row with its existing ID, restores the locked identity sequence states, and preserves ownership, constraints, and supported ACLs with their original grantors. The rebuild rejects metadata it cannot preserve, including logical replication membership, automatic extension dependencies, non-default index tablespaces, and grants on internal TOAST relations or identity sequence columns. The CLI verifies complete 008 and 009 installations during the rollout, including effective writer sequence privileges. Production cutover completed on 2026-11-29; both tables have the requested column order and retain 882 rows, and verification succeeded using the runtime role.
+
+### Planned PRs — stable regime identities and English labels
+
+These PRs are proposed work, not deployed behavior. Keep the current compute-only pipeline, fixed per-K features, two PostgreSQL summary tables, existing local state indices, and no weekly plots. A stable identity refers to a comparable emission regime, while `state_persistence` describes dwell and occupancy; neither guarantees that a regime cannot change. K4 and K5 have separate identity namespaces. The short English labels below are hypotheses for review against the selected reference, not approved classifications or claims about ETF returns.
+
+Candidate labels for the 2026-11-24 local states: K4: state 0 `Mid USD+`, state 1 `Mid USD-`, state 2 `Stress`, state 3 `Calm USD+`; K5: state 0 `Calm USD+`, state 1 `Calm USD-`, state 2 `High USD-`, state 3 `Stress`, state 4 `Mid USD+`. `USD+`/`USD-` mean relatively high/low USD index levels, not direction of change. An approved anchor can assign different stable IDs and labels; names must remain concise, English, interpretable, and unique within each K and policy version.
+
+### RE-012 — PR: Robust covariance matching — planned
+
+**Depends on:** RE-008. Investigate the 2024-01-09 K4 covariance symmetry failure; distinguish floating-point noise from invalid inputs using a documented, scale-aware criterion before symmetric positive-definite validation. Preserve meaningful rejection and existing distance/assignment behavior.
+
+**Acceptance:**
+
+- [ ] The recorded historical case and its two adjacent weekly comparisons complete without masking material asymmetry; characterize the actual stored differences.
+- [ ] Tests cover tiny near-zero covariance entries, scale differences, non-finite values, genuinely asymmetric and non-positive-definite matrices, and known matching results.
+- [ ] No historical data is rewritten by the comparison; matcher thresholds and any changes are documented.
+
+### RE-013 — PR: Versioned reference and label policy — planned
+
+**Depends on:** RE-012. Define an immutable, checksum-verified local policy and validated reference per K and epoch: reference estimate/manifest digest, ordered feature tuple and hash, reference cutoff, approval/availability timestamp, effective cutoff, matching thresholds, stable IDs, short English labels, and reviewable feature-profile evidence.
+
+**Acceptance:**
+
+- [ ] Reject invalid hashes, wrong K or feature tuple, duplicate IDs or labels within a policy, missing fields, and a reference or approval unavailable before activation. K4 and K5 IDs cannot collide in meaning.
+- [ ] Resolve the applicable version by cutoff; pre-activation cutoffs have no stable identity. Adding a later policy does not change the earlier policy or its effective digest.
+- [ ] Labels describe measured features and do not imply bull/bear ETF returns without separate evidence. Document anchor selection, review, activation and version changes; label examples above remain provisional until reviewed.
+
+### RE-014 — PR: Deterministic identity mapping — planned
+
+**Depends on:** RE-012 and RE-013. Map each local state directly to the applicable fixed reference with the existing native-coordinate Gaussian distance and global one-to-one assignment; use pinned thresholds and keep previous-week comparison as a separate diagnostic.
+
+**Acceptance:**
+
+- [ ] Permuting local state indices preserves stable IDs, labels and associated probabilities; matches are one-to-one and deterministic across retries and execution order.
+- [ ] Distinguish `matched`, `ambiguous`, `unmatched`, and no applicable policy; unresolved identities and labels are null, with distances and reasons available. Never force a label or treat HMM posterior confidence as match confidence.
+- [ ] Gradual drift, ties, competition for an anchor, skipped weeks, changed feature tuples and invalid covariance fail or resolve explicitly; no transitive chain silently changes an identity.
+- [ ] State matching does not alter model parameters, local state IDs, inference values, or training.
+
+### RE-015 — PR: Forward replay and anchor selection report — planned
+
+**Depends on:** RE-012 through RE-014. Provide a read-only, reproducible analysis of candidate references using saved weekly estimates and only references and policies available before each evaluated cutoff. Compare anchor choices independently per K; use current historical snapshots with their retrospective vintage disclosure. Produce numeric tables and a concise report, without creating weekly plots or changing production.
+
+**Acceptance:**
+
+- [ ] Report date coverage, all-state and selected-state match rates, ambiguity/unmatched rates, distances, local permutations, label switches, feature-profile drift, and failures, grouped by K and period.
+- [ ] Include candidate/threshold provenance and hashes, deterministic inputs, the 2013-versus-2026 reference-drift case, and the previously failing K4 covariance case. Record excluded and failed pairs in denominators.
+- [ ] Show how proposed labels correspond to measured feature profiles; do not assert ETF returns or causal interpretation from these features. Document suggested anchor epochs, thresholds and minimum coverage for review rather than silently approving them.
+- [ ] Historical weekly signals use each week's own estimate, never earlier observations reclassified by a later fit; no future policy/reference leaks into a cutoff. Report that current source vintages do not reconstruct past revisions.
+
+### RE-016 — PR: Persist state identity in Gold and PostgreSQL — planned
+
+**Depends on:** RE-013 and RE-014. Add a versioned `state_identity` object to the single Gold summary and PostgreSQL JSONB payload. Preserve local state arrays and expose, per local state, stable ID, English label, status, distance/reason, reference and effective policy provenance; expose selected stable ID/label separately. Provide an unambiguous mapping for inference, transition and forecast arrays.
+
+**Acceptance:**
+
+- [ ] Round-trip and validate K4/K5 mappings, null unresolved results, unique resolved IDs, selected-state consistency and policy/reference hashes; reject malformed or mismatched mappings.
+- [ ] Legacy summaries remain readable without the new field; inference hashes and existing local indices, observation arrays, and matrix meanings do not change. No state record rows or extra PostgreSQL tables are created.
+- [ ] PostgreSQL and Gold expose equivalent identity data and the pair remains atomic; preserve the existing date key, generated local integer IDs, database privileges and retry behavior.
+
+### RE-017 — PR: Orchestration, retry and identity-aware scheduling — planned
+
+**Depends on:** RE-013, RE-014 and RE-016. Integrate the effective policy into compute, estimate and paired-run identity, Gold reuse, publication, and `--compute_missing_only`; retain existing sequential Tuesday cron commands and CPU limits.
+
+**Acceptance:**
+
+- [ ] An activated cutoff cannot be skipped on the basis of a legacy or wrong-policy payload; unchanged model/input/policy retries are idempotent, while a changed effective policy cannot silently reuse an incompatible result.
+- [ ] Test K4/K5 in both execution orders, interrupted Gold-only retry, database outage and paired rollback, concurrent execution, and out-of-order backfill. Future inputs and future policies cannot change an earlier cutoff's selected policy or mapping.
+- [ ] DEBUG logs capture policy selection, match outcomes and errors without credentials; no images, OOS evaluation or extra state records are created by weekly jobs.
+
+### RE-018 — PR: Reviewed rollout and operational documentation — planned
+
+**Depends on:** RE-015 through RE-017. Document the selected reference epochs, reviewed English labels, thresholds, coverage evidence, known limitations, and response to drift. Deploy prospectively only after replay and integration acceptance; maintain README as a sidecar reflecting deployed behavior.
+
+**Acceptance:**
+
+- [ ] Rehearse end to end on isolated Gold/PostgreSQL data, with rollback and legacy-reader compatibility; verify the first eligible weekly K4/K5 pair, permissions, cron and summary payloads.
+- [ ] Monitor and report mapping coverage, unresolved states and drift by K; specify who reviews changes and how versioned epochs are introduced without rewriting old identities.
+- [ ] Explicitly distinguish prospective labeling, any separately authorized retrospective enrichment, and true historical data vintages. Preserve previous data and backups; document schema, examples, limitations and recovery.
 
 ## 7. Acceptance
 
