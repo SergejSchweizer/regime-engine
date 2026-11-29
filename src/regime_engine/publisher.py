@@ -253,6 +253,7 @@ def publish_models(
         "connect_timeout": 10,
         "application_name": "regime-engine-publisher",
     }
+    # The database generates id on insert. Republishing a date keeps its existing id.
     insert_template = sql.SQL(
         """INSERT INTO {}.{} (as_of_date, payload, published_at)
            VALUES ((%s::date::timestamp AT TIME ZONE 'UTC'),%s::jsonb,transaction_timestamp())

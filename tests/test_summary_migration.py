@@ -1434,56 +1434,462 @@ def test_legacy_cutover_rejects_cascade_foreign_key_without_deleting_data(
     assert [sha256_file(path) for path in manifests] == original_manifests
 
 
-def test_date_keyed_publisher_replaces_pair_and_keeps_exact_active_schema(
+def test_fresh_008_publisher_upserts_stable_ids_and_cli_verifies(
     postgres_targets, tmp_path: Path, monkeypatch
 ) -> None:
     gold, _, _ = _gold_pair()
     host = postgres_targets["expected"]
     migration_root = Path(__file__).resolve().parents[1] / "migrations"
     with _local_admin(host) as admin:
-        admin.execute((migration_root / "001_regime_engine.sql").read_text())
-        admin.execute((migration_root / "005_summary_only_publication.sql").read_text())
-        admin.execute((migration_root / "006_compact_summary_table.sql").read_text())
-        admin.execute((migration_root / "007_date_keyed_summary_tables.sql").read_text())
-        admin.execute((migration_root / "007_date_keyed_summary_tables.sql").read_text())
-        admin.commit()
+        admin.autocommit = True
+        admin.execute("CREATE DATABASE regime_engine")
+    with psycopg.connect(
+        host=host, port=5432, user="postgres", dbname="regime_engine", autocommit=True
+    ) as admin:
+        for path in sorted(migration_root.glob("00[1-8]_*.sql")):
+            admin.execute(path.read_text())
+        admin.autocommit = False
+        empty_snapshot = migration._read_database_rows(admin, "regime_engine")
+        assert empty_snapshot.date_keyed_schema
+        assert empty_snapshot.rows == {4: [], 5: []}
+        for k in (4, 5):
+            assert admin.execute(
+                f"SELECT last_value,is_called FROM regime_engine.k{k}_id_seq"
+            ).fetchone() == (1, False)
 
     password = tmp_path / "password"
     password.write_text("unused by local cluster")
     password.chmod(0o600)
-    destination = DatabaseSettings(host, 5432, "destination", "regime_writer", password)
+    destination = DatabaseSettings(host, 5432, "regime_engine", "regime_writer", password)
     models = {
         k: (items[f"estimate-k{k}"].summary, items[f"estimate-k{k}"].inference)
         for k, items in gold.items()
     }
-    publish_models(destination, "regime_engine", date(2026, 11, 24), models)
-    publish_models(destination, "regime_engine", date(2026, 11, 24), models)
-    with _local_admin(host) as admin:
-        for k in (4, 5):
-            columns = admin.execute(
-                "SELECT attname::text FROM pg_attribute WHERE attrelid=%s::regclass "
-                "AND attnum>0 AND NOT attisdropped ORDER BY attnum",
-                (f"regime_engine.k{k}",),
-            ).fetchall()
-            assert columns == [("as_of_date",), ("payload",), ("published_at",)]
-            as_of, payload, published_at = admin.execute(
-                f"SELECT as_of_date,payload,published_at FROM regime_engine.k{k}"
-            ).fetchone()
-            assert as_of == datetime(2026, 11, 24, tzinfo=UTC)
-            assert published_at is not None
-            assert (
-                not {"estimate_id", "estimate_ids", "record_sha256", "record_type"} & payload.keys()
-            )
+
+    def active_rows():
+        with psycopg.connect(
+            host=host, port=5432, user="regime_writer", dbname="regime_engine"
+        ) as reader:
+            return {
+                k: reader.execute(
+                    f"SELECT id,as_of_date,payload,published_at FROM regime_engine.k{k}"
+                ).fetchall()
+                for k in (4, 5)
+            }
+
+    cutoff = date(2026, 11, 24)
+    publish_models(destination, "regime_engine", cutoff, models)
+    first = active_rows()
+    for summary, _ in models.values():
+        summary["publication_test_revision"] = 2
+    publish_models(destination, "regime_engine", cutoff, models)
+    second = active_rows()
+    for k in (4, 5):
+        ((previous_id, _, _, previous_published_at),) = first[k]
+        ((row_id, as_of, payload, published_at),) = second[k]
+        assert row_id == previous_id == 1
+        assert as_of == datetime(2026, 11, 24, tzinfo=UTC)
+        assert published_at > previous_published_at
+        assert payload["publication_test_revision"] == 2
+        assert not {"estimate_id", "estimate_ids", "record_sha256", "record_type"} & payload.keys()
 
     monkeypatch.setattr(migration, "_load_gold", lambda _: gold)
-    settings = SimpleNamespace(
-        medallion_dir=tmp_path / "lake",
-        destination_schema="regime_engine",
-        destination=destination,
+    monkeypatch.setattr(
+        migration_cli,
+        "get_settings",
+        lambda: SimpleNamespace(
+            log_dir=tmp_path,
+            medallion_dir=tmp_path / "lake",
+            destination_schema="regime_engine",
+            destination=destination,
+        ),
     )
-    assert migration.run_summary_migration(
-        settings, apply=False, admin_container="expected", logger=logging.getLogger()
-    ) == migration.MigrationSummary(2, 2, 0, 1, 1, True)
+    monkeypatch.setattr(migration_cli, "configure_logging", lambda *_: logging.getLogger())
+    for args in ([], ["--apply"]):
+        monkeypatch.setattr(sys, "argv", ["regime-summary-migrate", *args])
+        assert migration_cli.main() == 0
+    assert active_rows() == second
+
+
+def test_runtime_role_can_verify_sequences_without_sequence_usage(postgres_targets) -> None:
+    host = postgres_targets["expected"]
+    with _local_admin(host) as admin:
+        _install_007(admin)
+        admin.execute(_identity_migration_sql())
+        admin.execute("GRANT SELECT ON regime_engine.k4, regime_engine.k5 TO regime_writer")
+
+    with psycopg.connect(
+        host=host, port=5432, user="regime_writer", dbname="destination"
+    ) as reader:
+        snapshot = migration._read_database_rows(reader, "regime_engine")
+        assert snapshot.rows == {4: [], 5: []}
+        for k in (4, 5):
+            assert reader.execute(
+                "SELECT has_sequence_privilege('regime_writer', %s, 'SELECT'), "
+                "has_sequence_privilege('regime_writer', %s, 'USAGE'), "
+                "has_sequence_privilege('regime_writer', %s, 'UPDATE')",
+                (f"regime_engine.k{k}_id_seq",) * 3,
+            ).fetchone() == (True, False, False)
+
+    with psycopg.connect(
+        host=host,
+        port=5432,
+        user="regime_writer",
+        dbname="destination",
+        autocommit=True,
+    ) as writer:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+            writer.execute("SELECT nextval('regime_engine.k4_id_seq')")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+            writer.execute("SELECT setval('regime_engine.k4_id_seq',1)")
+
+
+def test_008_revokes_sequence_privileges_from_default_acl(postgres_targets) -> None:
+    host = postgres_targets["expected"]
+    with _local_admin(host) as admin:
+        _install_007(admin)
+        admin.execute(
+            "ALTER DEFAULT PRIVILEGES IN SCHEMA regime_engine "
+            "GRANT ALL ON SEQUENCES TO regime_writer"
+        )
+        admin.execute(_identity_migration_sql())
+
+    with _local_admin(host) as admin:
+        for k in (4, 5):
+            assert admin.execute(
+                "SELECT has_sequence_privilege('regime_writer', %s, 'SELECT'), "
+                "has_sequence_privilege('regime_writer', %s, 'USAGE'), "
+                "has_sequence_privilege('regime_writer', %s, 'UPDATE')",
+                (f"regime_engine.k{k}_id_seq",) * 3,
+            ).fetchone() == (True, False, False)
+
+
+def test_008_fails_closed_for_inherited_sequence_usage(postgres_targets) -> None:
+    host = postgres_targets["expected"]
+    with _local_admin(host) as admin:
+        _install_007(admin)
+        admin.execute(_identity_migration_sql())
+        admin.execute("CREATE ROLE regime_sequence_user NOLOGIN")
+        admin.execute("GRANT USAGE ON SEQUENCE regime_engine.k4_id_seq TO regime_sequence_user")
+        admin.execute("GRANT regime_sequence_user TO regime_writer")
+
+    with (
+        _local_admin(host) as admin,
+        pytest.raises(psycopg.errors.RaiseException, match="must have only SELECT"),
+    ):
+        admin.execute(_identity_migration_sql())
+
+
+def test_cli_verifies_identity_sequence_with_quoted_catalog_name(postgres_targets) -> None:
+    host = postgres_targets["expected"]
+    with _local_admin(host) as admin:
+        _install_007(admin)
+        admin.execute(_identity_migration_sql())
+        admin.execute('ALTER SEQUENCE regime_engine.k4_id_seq RENAME TO "k4 identity sequence"')
+
+    with _local_admin(host) as admin:
+        snapshot = migration._read_database_rows(admin, "regime_engine")
+        assert snapshot.date_keyed_schema
+        assert snapshot.rows == {4: [], 5: []}
+
+
+def test_runtime_role_verification_rejects_rls_and_disables_row_filtering(
+    postgres_targets,
+) -> None:
+    host = postgres_targets["expected"]
+    with _local_admin(host) as admin:
+        _install_007(admin)
+        admin.execute(_identity_migration_sql())
+        admin.execute("GRANT SELECT ON regime_engine.k4, regime_engine.k5 TO regime_writer")
+        admin.execute("ALTER TABLE regime_engine.k4 ENABLE ROW LEVEL SECURITY")
+        admin.execute("CREATE POLICY hide_k4 ON regime_engine.k4 USING (false)")
+
+    with psycopg.connect(
+        host=host, port=5432, user="regime_writer", dbname="destination"
+    ) as reader:
+        with pytest.raises(RuntimeError, match="row-level security enabled"):
+            migration._read_database_rows(reader, "regime_engine")
+        assert reader.execute("SHOW row_security").fetchone() == ("off",)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="row-level security"):
+            reader.execute("SELECT count(*) FROM regime_engine.k4").fetchone()
+
+
+@pytest.mark.parametrize("layout", ["007", "008"])
+def test_active_schema_rejects_cross_schema_inbound_foreign_keys(
+    postgres_targets, layout: str
+) -> None:
+    host = postgres_targets["expected"]
+    with _local_admin(host) as admin:
+        _install_007(admin)
+        if layout == "008":
+            admin.execute(_identity_migration_sql())
+        admin.execute("CREATE SCHEMA referencing_schema")
+        admin.execute(
+            "CREATE TABLE referencing_schema.k4_reference (as_of_date timestamptz "
+            "REFERENCES regime_engine.k4(as_of_date))"
+        )
+
+    with (
+        _local_admin(host) as admin,
+        pytest.raises(RuntimeError, match="inbound foreign keys"),
+    ):
+        migration._read_database_rows(admin, "regime_engine")
+    if layout == "007":
+        with _local_admin(host) as admin:
+            assert admin.execute(
+                "SELECT array_agg(attname::text ORDER BY attnum) FROM pg_attribute "
+                "WHERE attrelid='regime_engine.k4'::regclass AND attnum>0 AND NOT attisdropped"
+            ).fetchone() == (["as_of_date", "payload", "published_at"],)
+    else:
+        with (
+            _local_admin(host) as admin,
+            pytest.raises(psycopg.errors.RaiseException, match="inbound foreign keys"),
+        ):
+            admin.execute(_identity_migration_sql())
+
+
+def test_cli_rejects_extra_table_in_007_active_schema(postgres_targets) -> None:
+    host = postgres_targets["expected"]
+    with _local_admin(host) as admin:
+        _install_007(admin)
+        admin.execute("CREATE TABLE regime_engine.extra_table (id bigint PRIMARY KEY)")
+    with (
+        _local_admin(host) as admin,
+        pytest.raises(RuntimeError, match="must contain exactly the K4 and K5 tables"),
+    ):
+        migration._read_database_rows(admin, "regime_engine")
+
+
+def _identity_migration_sql() -> str:
+    migrations = Path(__file__).resolve().parents[1] / "migrations"
+    return (migrations / "008_local_summary_ids.sql").read_text()
+
+
+def _install_007(admin) -> None:
+    migration_root = Path(__file__).resolve().parents[1] / "migrations"
+    for name in (
+        "001_regime_engine.sql",
+        "005_summary_only_publication.sql",
+        "006_compact_summary_table.sql",
+        "007_date_keyed_summary_tables.sql",
+    ):
+        admin.execute((migration_root / name).read_text())
+
+
+def test_008_backfills_each_populated_table_and_reruns_without_rekeying(postgres_targets) -> None:
+    host = postgres_targets["expected"]
+    gold, _, _ = _gold_pair()
+    with _local_admin(host) as admin:
+        _install_007(admin)
+        for k in (4, 5):
+            estimate = gold[k][f"estimate-k{k}"]
+            payload = make_records(estimate.summary, estimate.inference, date(2026, 11, 24))[0][1]
+            admin.execute(
+                f"INSERT INTO regime_engine.k{k} (as_of_date,payload,published_at) "
+                "SELECT (date '2010-01-05' + 7 * n)::timestamp AT TIME ZONE 'UTC', "
+                "%s::jsonb, '2026-11-28T02:00:00Z'::timestamptz FROM generate_series(0,881) g(n)",
+                (json.dumps(payload),),
+            )
+
+        def rows(columns):
+            return {
+                k: admin.execute(
+                    f"SELECT {columns} FROM regime_engine.k{k} ORDER BY as_of_date"
+                ).fetchall()
+                for k in (4, 5)
+            }
+
+        original = rows("as_of_date,payload,published_at")
+        admin.execute(_identity_migration_sql())
+        migrated = rows("as_of_date,payload,published_at,id")
+        admin.execute(_identity_migration_sql())
+        assert rows("as_of_date,payload,published_at,id") == migrated
+        for k in (4, 5):
+            assert [row[:3] for row in migrated[k]] == original[k]
+            assert sorted(row[3] for row in migrated[k]) == list(range(1, 883))
+            assert admin.execute(
+                f"INSERT INTO regime_engine.k{k} (as_of_date,payload) "
+                f"SELECT '2026-12-01T00:00:00Z',payload FROM regime_engine.k{k} LIMIT 1 "
+                "RETURNING id"
+            ).fetchone() == (883,)
+
+
+@pytest.mark.parametrize(
+    ("defect", "message"),
+    [
+        (
+            "ALTER TABLE regime_engine.k4 ADD COLUMN id bigint GENERATED ALWAYS AS IDENTITY, "
+            "DROP CONSTRAINT k4_pkey, ADD PRIMARY KEY (id), ADD UNIQUE (as_of_date)",
+            "mixed",
+        ),
+        (
+            "ALTER TABLE regime_engine.k4 ALTER COLUMN id SET GENERATED BY DEFAULT",
+            "column",
+        ),
+        (
+            "ALTER TABLE regime_engine.k4 DROP CONSTRAINT k4_as_of_date_key, "
+            "ADD UNIQUE (as_of_date) DEFERRABLE",
+            "constraint",
+        ),
+        (
+            "ALTER TABLE regime_engine.k4 ALTER COLUMN id SET INCREMENT BY 2",
+            "sequence",
+        ),
+        (
+            "ALTER TABLE regime_engine.k4 DROP CONSTRAINT k4_summary_integrity, "
+            "ADD CONSTRAINT k4_summary_integrity CHECK (payload IS NOT NULL)",
+            "constraint",
+        ),
+    ],
+)
+def test_008_rerun_and_preflight_reject_malformed_or_mixed_layouts(
+    postgres_targets, defect: str, message: str
+) -> None:
+    host = postgres_targets["expected"]
+    with _local_admin(host) as admin:
+        _install_007(admin)
+        if message != "mixed":
+            admin.execute(_identity_migration_sql())
+        admin.execute(defect)
+    with (
+        _local_admin(host) as admin,
+        pytest.raises(RuntimeError, match=message),
+    ):
+        migration._read_database_rows(admin, "regime_engine")
+    with (
+        _local_admin(host) as admin,
+        pytest.raises(psycopg.errors.RaiseException, match=message),
+    ):
+        admin.execute(_identity_migration_sql())
+    with _local_admin(host) as admin:
+        assert admin.execute(
+            "SELECT pg_get_serial_sequence('regime_engine.k5', 'id')"
+            if message != "mixed"
+            else "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+            "WHERE conrelid='regime_engine.k5'::regclass AND contype='p'"
+        ).fetchone() == (
+            "regime_engine.k5_id_seq" if message != "mixed" else "PRIMARY KEY (as_of_date)",
+        )
+
+
+def test_008_failure_during_k5_ddl_rolls_back_k4(postgres_targets) -> None:
+    host = postgres_targets["expected"]
+    with _local_admin(host) as admin:
+        _install_007(admin)
+        # Occupy the index name that the K5 unique constraint would create.
+        admin.execute("CREATE VIEW regime_engine.k5_as_of_date_key AS SELECT 1 AS n")
+    with (
+        _local_admin(host) as admin,
+        pytest.raises(psycopg.errors.DuplicateTable, match="k5_as_of_date_key"),
+    ):
+        admin.execute(_identity_migration_sql())
+    with _local_admin(host) as admin:
+        assert migration._read_database_rows(admin, "regime_engine").date_keyed_schema
+        assert admin.execute(
+            "SELECT to_regclass('regime_engine.k4_id_seq'), to_regclass('regime_engine.k5_id_seq')"
+        ).fetchone() == (None, None)
+
+
+def test_008_rejects_row_level_security(postgres_targets) -> None:
+    host = postgres_targets["expected"]
+    with _local_admin(host) as admin:
+        _install_007(admin)
+        admin.execute("ALTER TABLE regime_engine.k4 ENABLE ROW LEVEL SECURITY")
+    with (
+        _local_admin(host) as admin,
+        pytest.raises(psycopg.errors.RaiseException, match="row-level security"),
+    ):
+        admin.execute(_identity_migration_sql())
+    with _local_admin(host) as admin:
+        assert admin.execute("SELECT to_regclass('regime_engine.k4_id_seq')").fetchone() == (None,)
+
+
+def test_008_rejects_cross_schema_inbound_foreign_key(postgres_targets) -> None:
+    host = postgres_targets["expected"]
+    with _local_admin(host) as admin:
+        _install_007(admin)
+        admin.execute("CREATE SCHEMA referencing_schema")
+        admin.execute(
+            "CREATE TABLE referencing_schema.k4_reference (as_of_date timestamptz "
+            "REFERENCES regime_engine.k4(as_of_date))"
+        )
+    with (
+        _local_admin(host) as admin,
+        pytest.raises(psycopg.errors.RaiseException, match="inbound foreign keys"),
+    ):
+        admin.execute(_identity_migration_sql())
+    with _local_admin(host) as admin:
+        assert admin.execute("SELECT to_regclass('regime_engine.k4_id_seq')").fetchone() == (None,)
+
+
+def test_008_and_cli_reject_identity_sequence_restarted_below_max_id(postgres_targets) -> None:
+    host = postgres_targets["expected"]
+    gold, _, _ = _gold_pair()
+    with _local_admin(host) as admin:
+        _install_007(admin)
+        estimate = gold[4]["estimate-k4"]
+        payload = make_records(estimate.summary, estimate.inference, date(2026, 11, 24))[0][1]
+        for day in (24, 25, 26):
+            admin.execute(
+                "INSERT INTO regime_engine.k4 (as_of_date,payload) "
+                "VALUES (%s::date::timestamp AT TIME ZONE 'UTC',%s::jsonb)",
+                (date(2026, 11, day), json.dumps(payload)),
+            )
+        admin.execute(_identity_migration_sql())
+
+    sequence_cases = (
+        (1, True, r"not above max\(id\) 3"),
+        (3, False, r"not above max\(id\) 3"),
+        (2**63 - 1, True, "exhausted or out of range"),
+    )
+    for last_value, is_called, error_message in sequence_cases:
+        with _local_admin(host) as admin:
+            admin.execute("SELECT setval('regime_engine.k4_id_seq',%s,%s)", (last_value, is_called))
+            sequence_before = admin.execute(
+                "SELECT last_value,is_called FROM regime_engine.k4_id_seq"
+            ).fetchone()
+
+        with (
+            _local_admin(host) as admin,
+            pytest.raises(RuntimeError, match=error_message),
+        ):
+            migration._read_database_rows(admin, "regime_engine")
+        with (
+            _local_admin(host) as admin,
+            pytest.raises(psycopg.errors.RaiseException, match=error_message),
+        ):
+            admin.execute(_identity_migration_sql())
+        with _local_admin(host) as admin:
+            assert (
+                admin.execute("SELECT last_value,is_called FROM regime_engine.k4_id_seq").fetchone()
+                == sequence_before
+            )
+
+
+def test_identity_sequence_with_deleted_max_id_and_gaps_remains_valid(postgres_targets) -> None:
+    host = postgres_targets["expected"]
+    gold, _, _ = _gold_pair()
+    with _local_admin(host) as admin:
+        _install_007(admin)
+        estimate = gold[4]["estimate-k4"]
+        payload = make_records(estimate.summary, estimate.inference, date(2026, 11, 24))[0][1]
+        for day in (24, 25, 26):
+            admin.execute(
+                "INSERT INTO regime_engine.k4 (as_of_date,payload) "
+                "VALUES (%s::date::timestamp AT TIME ZONE 'UTC',%s::jsonb)",
+                (date(2026, 11, day), json.dumps(payload)),
+            )
+        admin.execute(_identity_migration_sql())
+        admin.execute("DELETE FROM regime_engine.k4 WHERE id=3")
+        admin.commit()
+        snapshot = migration._read_database_rows(admin, "regime_engine")
+        assert len(snapshot.rows[4]) == 2
+        assert admin.execute(
+            "SELECT last_value,is_called FROM regime_engine.k4_id_seq"
+        ).fetchone() == (
+            3,
+            True,
+        )
 
 
 def test_date_keyed_preflight_rejects_weak_same_named_integrity_constraint(

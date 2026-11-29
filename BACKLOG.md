@@ -57,9 +57,9 @@ Store numeric arrays and time series as typed Parquet; nested metadata as canoni
 
 ## 5. PostgreSQL destination
 
-Use **one database** named `regime_engine`, schema `regime_engine`, and two tables: `k4` and `k5` (unquoted PostgreSQL identifiers, therefore lowercase). Connect with role `regime_writer`; load its password only from a protected secret file. Host/port default to `10.10.1.3:54321`, TLS disabled, configurable for deployment. Admin-run migrations create the schema and tables, then grant schema `USAGE` and table `SELECT, INSERT, UPDATE` for date-keyed upserts to the runtime role. Never place a password in this repository, generated config, or logs.
+Use **one database** named `regime_engine`, schema `regime_engine`, and two tables: `k4` and `k5` (unquoted PostgreSQL identifiers, therefore lowercase). Connect with role `regime_writer`; load its password only from a protected secret file. Host/port default to `10.10.1.3:54321`, TLS disabled, configurable for deployment. Admin-run migrations create the schema and tables, then grant schema `USAGE` and table `SELECT, INSERT, UPDATE` for date-keyed upserts to the runtime role. Migration 008 also grants `SELECT` on the two identity sequences for CLI position checks. This does not grant sequence `USAGE` or `nextval`. Never place a password in this repository, generated config, or logs.
 
-Each active table stores one summary per UTC cutoff date in columns `as_of_date`, `payload`, and `published_at`; the UTC-midnight date is its primary key. Estimate identities and artifact hashes remain in Gold, and the published summary omits `estimate_id`, `record_sha256`, and `record_type` fields. Verify both Gold estimates and upsert K4/K5 in one transaction per cutoff; a failed member rolls back the pair.
+In the migration 008 schema, each active table stores one summary per UTC cutoff in `as_of_date`, `payload`, and `published_at`, with a table-local identity `id` as the primary key and a unique UTC-midnight `as_of_date`. Republishing a date preserves its ID. Estimate identities and artifact hashes remain in Gold, and the published summary omits `estimate_id`, `record_sha256`, and `record_type` fields. Verify both Gold estimates and upsert K4/K5 in one transaction per cutoff; a failed member rolls back the pair.
 
 ## 6. Atomic implementation work
 
@@ -97,7 +97,11 @@ Add the versioned `state_persistence` object to each Gold model summary and the 
 
 ### RE-009 — Date-keyed summary tables and sequential Tuesday schedule — implemented; backfill and schedule active
 
-Validate and privately archive every pre-migration PostgreSQL row against checksum-verified Gold, then retain only the latest complete verified K4/K5 pair per date. Active PostgreSQL tables have exactly `as_of_date TIMESTAMPTZ PRIMARY KEY`, `payload JSONB`, and `published_at TIMESTAMPTZ`; no estimate identity/hash/type keys are stored in active columns or payloads. Backfill all Tuesdays from 2010-01-05 through the latest fully closed Tuesday, then install two local `.venv` cron entries for Europe/Amsterdam: K4 at Tuesday 17:00 and K5 at Tuesday 17:01, each using `--cpus auto --compute_missing_only` and the shared blocking compute lock.
+Validate and privately archive every pre-migration PostgreSQL row against checksum-verified Gold, then retain only the latest complete verified K4/K5 pair per date. Migration 007 installed `as_of_date TIMESTAMPTZ PRIMARY KEY`, `payload JSONB`, and `published_at TIMESTAMPTZ`; no estimate identity/hash/type keys are stored in active columns or payloads. Backfill all Tuesdays from 2010-01-05 through the latest fully closed Tuesday, then install two local `.venv` cron entries for Europe/Amsterdam: K4 at Tuesday 17:00 and K5 at Tuesday 17:01, each using `--cpus auto --compute_missing_only` and the shared blocking compute lock.
+
+### RE-010 — Local summary IDs — implemented in migration 008, pending deployment
+
+Add an independent `BIGINT GENERATED ALWAYS AS IDENTITY` primary key to each active table and retain a unique UTC-midnight publication date. Backfill IDs transactionally, preserve the existing publication data, and keep date upserts stable. Grant `regime_writer` sequence `SELECT` for CLI position verification, without `USAGE` or `nextval`. The database still uses two tables with no foreign keys. Migration 008 has not been run against the deployed database.
 
 ## 7. Acceptance
 
