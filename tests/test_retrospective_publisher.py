@@ -2191,3 +2191,60 @@ def test_direct_retry_accepts_null_legacy_receipt_identity(annotated):
     overlays = _overlays(w.db)
     assert pipeline.retry_publication(w.settings, run["run_id"])["published"]
     assert _overlays(w.db) == overlays
+
+
+@pytest.mark.parametrize("annotated_active", [False, True])
+def test_retry_rechecks_transaction_pair_receipt_after_preflight_switch(
+    annotated, monkeypatch, annotated_active
+):
+    w, run_a, _, _ = annotated
+    if not annotated_active:
+        for k in KS:
+            w.db.rows[f"k{k}"][CUTOFF][0].pop(OVERLAY)
+    rows_a = deepcopy(w.db.rows)
+    assert (
+        pipeline.run_tuesday_backfill(w.settings, CUTOFF, CUTOFF, 1)["newly_published_cutoffs"] == 1
+    )
+    root = w.settings.medallion_dir
+    catalog = root / "gold/_metadata/regime_engine"
+    records = [json.loads(path.read_text()) for path in catalog.glob("run_id=*/run.json")]
+    run_b = next(
+        item
+        for item in records
+        if item.get("as_of_date") == CUTOFF.isoformat() and item["run_id"] != run_a["run_id"]
+    )
+    rows_b = deepcopy(w.db.rows)
+    receipt_path = catalog / f"run_id={run_a['run_id']}/publication.json"
+    receipt = json.loads(receipt_path.read_text())
+    receipt["run_id"] = "wrong-run"
+    receipt_path.write_text(json.dumps(receipt))
+    before_receipt = receipt_path.read_bytes()
+    events = []
+    connections = []
+
+    class TrackingConnection(_SnapshotConnection):
+        def executemany(self, query, params):
+            events.append("upsert")
+            return super().executemany(query, params)
+
+    def connect(**options):
+        name = options["application_name"]
+        if name == "regime-engine-retry-check":
+            assert w.db.rows == rows_b
+            events.append("preflight")
+        elif name == "regime-engine-publisher":
+            assert events == ["preflight"]
+            w.db.rows = deepcopy(rows_a)
+            events.append("concurrent-switch")
+        connection = TrackingConnection(w.db)
+        connections.append(connection)
+        return connection
+
+    monkeypatch.setattr(publisher.psycopg, "connect", connect)
+    commits = w.db.commits
+    with pytest.raises(RuntimeError, match="receipt.*contradicts"):
+        pipeline.retry_publication(w.settings, run_b["run_id"])
+    assert events == ["preflight", "concurrent-switch"]
+    assert len(connections) == 2 and connections[0] is not connections[1]
+    assert w.db.rows == rows_a and w.db.commits == commits
+    assert receipt_path.read_bytes() == before_receipt

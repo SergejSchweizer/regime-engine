@@ -1125,6 +1125,21 @@ def publish_models(
                     return cursor.fetchall()
 
                 rows = _read_published_rows(fetch, schema, as_of_date)
+                if set(rows) == {4, 5}:
+                    active_ids = []
+                    for k in (4, 5):
+                        match = re.search(
+                            r"estimate_id=([^/]+)",
+                            str(rows[k][0].get("gold_estimate_manifest_path")),
+                        )
+                        if match is None:
+                            break
+                        active_ids.append(match.group(1))
+                    if len(active_ids) == 2:
+                        _selected_publication_receipts(
+                            medallion_dir,
+                            {(active_ids[0], active_ids[1]): as_of_date.isoformat()},
+                        )
                 payloads = _carry_retrospective_identity(
                     rows, as_of_date, proposed, medallion_dir, identity_policy, contexts
                 )
