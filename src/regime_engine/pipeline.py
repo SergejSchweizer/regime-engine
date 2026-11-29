@@ -1540,6 +1540,12 @@ def retry_publication(
             or len(completed_ks) != len(set(completed_ks))
         ):
             raise RuntimeError(f"Run {run_id} has invalid completion metadata")
+        from .publisher import _selected_publication_receipts
+
+        target_pair = (expected_ids["4"], expected_ids["5"])
+        _selected_publication_receipts(
+            settings.medallion_dir, {target_pair: as_of_date.isoformat()}
+        )
         # Catalog repair reuses verified manifests. It cannot convert an
         # estimate whose digest may already be pinned by another publication.
         if isinstance(settings.destination, DatabaseSettings):
@@ -1564,6 +1570,12 @@ def retry_publication(
                 )
                 if match is not None:
                     active_ids[str(k)] = match.group(1)
+            if set(active_ids) == {"4", "5"}:
+                active_pair = (active_ids["4"], active_ids["5"])
+                if active_pair != target_pair:
+                    _selected_publication_receipts(
+                        settings.medallion_dir, {active_pair: as_of_date.isoformat()}
+                    )
             recovery_run = (
                 run_metadata
                 if set(completed_ks) != set(selected_ks) and active_ids == expected_ids
