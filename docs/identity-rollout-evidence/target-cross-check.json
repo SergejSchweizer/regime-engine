@@ -1,0 +1,25 @@
+{
+  "active_pins": 308,
+  "verified_active_targets": 304,
+  "verified_active_references": 16,
+  "verified_active_union": 308,
+  "unverified_as_targets": [
+    [
+      "2013-11-26",
+      4
+    ],
+    [
+      "2013-11-26",
+      5
+    ],
+    [
+      "2023-11-28",
+      4
+    ],
+    [
+      "2023-11-28",
+      5
+    ]
+  ],
+  "problems": []
+}

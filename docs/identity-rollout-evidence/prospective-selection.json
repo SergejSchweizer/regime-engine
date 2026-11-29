@@ -1,0 +1,107 @@
+{
+  "artifact_type": "re018_prospective_selection_evidence",
+  "requested_estimate_date": "2026-12-01",
+  "requested_effective_cutoff_utc": "2026-12-02T00:00:00+00:00",
+  "analysis_reviewed_at_utc": "2026-11-29T15:18:49.598109+00:00",
+  "analysis_review": "Assistant evidence review. Human review and approval pending.",
+  "human_reviewed_at_utc": null,
+  "human_approved_at_utc": null,
+  "references": [
+    {
+      "k": 4,
+      "week": "2023-11-28",
+      "disposition": "recommend_for_human_review",
+      "estimate_id": "55b19a86be9bf161b093104e7c7cfef5e68a33ce8cdab23385b1f8aa367b72a7",
+      "manifest_sha256": "2b9523e55622d7d39a5707441202b3c2d3c3ae85e327190c3cd7a7ece1f1d0d5",
+      "manifest_path": "gold/_metadata/regime_engine/estimate_id=55b19a86be9bf161b093104e7c7cfef5e68a33ce8cdab23385b1f8aa367b72a7/manifest.parquet",
+      "reference_cutoff_utc": "2023-11-29T00:00:00+00:00",
+      "exact_digest_publication_record_utc": "2026-11-28T16:21:32.034891+00:00",
+      "reference_available_by_utc": "2026-11-29T15:17:24.725578+00:00",
+      "availability_basis": "Conservative bound from completed full Gold verification with exact digest matched to active PostgreSQL row.",
+      "ordered_features": [
+        "vstoxx_log_level",
+        "vstoxx_delta_1obs",
+        "usd_broad_log_level",
+        "usd_broad_delta_20obs",
+        "vix_return_geom_20obs_pct"
+      ],
+      "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+      "candidate_thresholds": {
+        "distance": 0.7,
+        "ambiguity_margin": 0.05
+      },
+      "proposed_labels": [
+        {
+          "reference_local_state": 0,
+          "stable_id": "mid_vol_high_usd",
+          "label": "Mid Vol High USD"
+        },
+        {
+          "reference_local_state": 1,
+          "stable_id": "mid_vol_low_usd",
+          "label": "Mid Vol Low USD"
+        },
+        {
+          "reference_local_state": 2,
+          "stable_id": "high_vol",
+          "label": "High Vol"
+        },
+        {
+          "reference_local_state": 3,
+          "stable_id": "low_vol_high_usd",
+          "label": "Low Vol High USD"
+        }
+      ]
+    },
+    {
+      "k": 5,
+      "week": "2026-11-24",
+      "disposition": "forward_observation_only",
+      "estimate_id": "d33e83997d45184a76dd8995c17752fd0535f249f4660b828e572ab28e809859",
+      "manifest_sha256": "0adb668e32436deccf2c28a9c2ca503ffd341a4d4368b7b0592063c425a94cb9",
+      "manifest_path": "gold/_metadata/regime_engine/estimate_id=d33e83997d45184a76dd8995c17752fd0535f249f4660b828e572ab28e809859/manifest.parquet",
+      "reference_cutoff_utc": "2026-11-25T00:00:00+00:00",
+      "exact_digest_publication_record_utc": "2026-11-28T17:19:31.802887+00:00",
+      "reference_available_by_utc": "2026-11-29T15:17:24.725578+00:00",
+      "availability_basis": "Conservative bound from completed full Gold verification with exact digest matched to active PostgreSQL row.",
+      "ordered_features": [
+        "vstoxx_log_level",
+        "vstoxx_delta_1obs",
+        "move_log_return_5obs",
+        "usd_broad_log_level",
+        "vix1y_volatility_5obs"
+      ],
+      "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+      "candidate_thresholds": null,
+      "proposed_labels": [
+        {
+          "reference_local_state": 0,
+          "stable_id": "low_vol_high_usd",
+          "label": "Low Vol High USD"
+        },
+        {
+          "reference_local_state": 1,
+          "stable_id": "lower_mid_vol_low_usd",
+          "label": "Lower-Mid Vol Low USD"
+        },
+        {
+          "reference_local_state": 2,
+          "stable_id": "upper_mid_vol_low_usd",
+          "label": "Upper-Mid Vol Low USD"
+        },
+        {
+          "reference_local_state": 3,
+          "stable_id": "high_vol",
+          "label": "High Vol"
+        },
+        {
+          "reference_local_state": 4,
+          "stable_id": "mid_vol_high_usd",
+          "label": "Mid Vol High USD"
+        }
+      ]
+    }
+  ],
+  "paired_rollout_recommendation": "withhold",
+  "paired_rollout_decision": "pending"
+}

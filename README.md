@@ -59,6 +59,53 @@ Filtered state IDs remain local to each Tuesday. To compare two checksum-verifie
 
 The read-only command requires equal K and the same ordered feature tuple. It matches native-unit Gaussian emissions with Bhattacharyya distance and a global assignment, and labels uncertain or distant pairs `ambiguous` or `unmatched`. It does not rewrite either estimate or claim transitive identity across a series of Tuesday fits.
 
+## Stable identities and English labels
+
+The prepared RE018 policy is `data/regime_identity_policy_v1.json`, verified by its SHA-256 sidecar. It maps each estimate's original local state IDs to a stable ID and concise English label by matching its Gaussian emission to the fixed reference for that K. K4 and K5 have separate identity namespaces. The policy uses a strict Bhattacharyya distance limit of 0.70 and a global-assignment ambiguity margin of 0.05. Labels describe measured reference features, not returns or market direction:
+
+| K | Reference local state → stable ID → label |
+|---|---|
+| 4 | `state_0` → `mid_vol_high_usd` → **Mid Vol High USD**; `state_1` → `mid_vol_low_usd` → **Mid Vol Low USD**; `state_2` → `high_vol` → **High Vol**; `state_3` → `low_vol_high_usd` → **Low Vol High USD** |
+| 5 | `state_0` → `low_vol_low_usd` → **Low Vol Low USD**; `state_1` → `low_vol_high_usd` → **Low Vol High USD**; `state_2` → `mid_vol_high_usd` → **Mid Vol High USD**; `state_3` → `high_vol` → **High Vol**; `state_4` → `high_vol_low_usd` → **High Vol Low USD** |
+
+The mapping is stored in the optional `payload.state_identity.states` array in original local state order (`state_0` through `state_3` for K4 and `state_0` through `state_4` for K5). Inference, transition, and forecast arrays continue to use their original local indices. `latest_selected_local_state_id`, `latest_selected_stable_id`, and `latest_selected_label` identify the latest filtered-probability winner. An ambiguous, unmatched, or not-yet-effective identity has null stable ID and label. Matching status and distance describe identity evidence; `latest_filtered_probability` is the separate HMM probability and does not establish identity confidence. Legacy summaries without `state_identity` remain readable. Policy resolution uses the estimate cutoff, so later policies and reference estimates cannot label earlier cutoffs.
+
+The candidate's effective cutoff is **2026-12-02 00:00 UTC** for the **2026-12-01 estimate**. The existing Tuesday jobs on December 1 process the November 24 estimate; the first regular scheduled pair that can process December 1 is **December 8** at 17:00/17:01 Europe/Amsterdam. The candidate uses the technically reviewed 2023-11-28 references; the user selected the 2023-11-28 K5 reference. Retrospective replay gives K4 152/152 selected-state matches; K5 gives 42/47 (89.36%) in 2026 and 6/8 (75%) in the latest eight weeks, below the illustrative 90% review floor. These are retrospective current-snapshot results, not a guarantee of prospective coverage. The production cron environment is not yet configured; activation and the first production eligible run remain pending.
+
+Historical estimates keep their then-effective identity or lack of identity. The estimate cutoff still excludes observations after Tuesday 23:59:59.999999 UTC, but the source retains revised current values and generated availability timestamps, so historical estimates remain `retrospective_current_snapshot`, not true historical vintages. No weekly plots are generated. K4 and K5 publication remains one PostgreSQL transaction per cutoff; a failure in either member rolls back both active summaries. To roll back policy activation, remove `REGIME_IDENTITY_POLICY_PATH` from both cron environments. This affects subsequent processing only; do not alter historical payloads. Keep the policy and referenced Gold artifacts for recovery.
+
+For weekly monitoring, report selected-label coverage and unresolved state counts separately for K4 and K5. This read-only query uses no credentials in its text; connect through the protected `regime_reader` configuration or an authorized operator session:
+
+```sql
+WITH summaries AS (
+    SELECT 4 AS k, as_of_date, payload FROM regime_engine.k4
+    UNION ALL
+    SELECT 5 AS k, as_of_date, payload FROM regime_engine.k5
+), states AS (
+    SELECT s.k, s.as_of_date, s.payload,
+           x.state->>'status' AS status
+    FROM summaries AS s
+    LEFT JOIN LATERAL jsonb_array_elements(
+        COALESCE(s.payload->'state_identity'->'states', '[]'::jsonb)
+    ) AS x(state) ON true
+)
+SELECT k,
+       count(DISTINCT as_of_date) AS summary_dates,
+       count(DISTINCT as_of_date) FILTER (
+           WHERE payload->'state_identity' ? 'latest_selected_label'
+       ) AS identity_payload_dates,
+       count(DISTINCT as_of_date) FILTER (
+           WHERE NULLIF(payload #>> '{state_identity,latest_selected_label}', '') IS NOT NULL
+       ) AS selected_label_dates,
+       count(*) FILTER (WHERE status IN ('ambiguous', 'unmatched')) AS unresolved_states,
+       count(*) FILTER (WHERE status = 'no_applicable_policy') AS not_yet_effective_states
+FROM states
+GROUP BY k
+ORDER BY k;
+```
+
+Review coverage, unresolved reasons and distance/drift changes weekly. The repository operator is the maintainer and reviewer: retain counts and denominators, compare emission means and marginal standard deviations, and review a new versioned epoch before any future cutoff is changed. Check `.logs/regime-engine-k4.log` and `.logs/regime-engine-k5.log` plus paired Gold run/publication records for errors; do not put credentials in commands or logs.
+
 ## Medallion lake
 
 The lake uses the Xetra loader's [canonical Bronze/Silver/Gold path layout](https://github.com/SergejSchweizer/xetra-loader#lake-storage-format), Parquet/Zstandard artifacts, and per-layer Parquet manifests under `_metadata/`:
@@ -106,12 +153,13 @@ The database contains no archived state-row tables. Active payloads omit `estima
 
 ## Schedule and logs
 
-The active crontab runs Tuesdays in `Europe/Amsterdam`, with K4 scheduled at 17:00 and K5 at 17:01. Both use the repository `.venv`, `--cpus auto`, and `--compute_missing_only`; the shared blocking compute lock keeps their work sequential:
+The active crontab runs Tuesdays in `Europe/Amsterdam`, with K4 scheduled at 17:00 and K5 at 17:01. Both use the repository `.venv`, `--cpus auto`, and `--compute_missing_only`; the shared blocking compute lock keeps their work sequential. The policy environment assignment shown here is prepared for the pending rollout and is not yet installed:
 
 ```cron
 CRON_TZ=Europe/Amsterdam
 REGIME_ROOT=/home/dev_engine/regime-engine
 REGIME_PYTHON=/home/dev_engine/regime-engine/.venv/bin/python
+REGIME_IDENTITY_POLICY_PATH=/home/dev_engine/regime-engine/data/regime_identity_policy_v1.json
 
 # Run K4 first at 17:00 local time.
 0 17 * * 2 cd "$REGIME_ROOT" && "$REGIME_PYTHON" "$REGIME_ROOT/compute_regimes.py" --compute_day_of_week tue --k 4 --cpus auto --compute_missing_only >/dev/null 2>&1
@@ -121,6 +169,8 @@ REGIME_PYTHON=/home/dev_engine/regime-engine/.venv/bin/python
 ```
 
 Each job checks the latest fully closed Tuesday and skips only when the active K4/K5 date pair verifies against Gold; otherwise the complete pair is fitted/published transactionally.
+
+The identity policy environment entry above is the prepared rollout configuration; it has not yet been installed in the production cron environment. The main agent must configure both entries together before the December 1 estimate can receive labels. Cron still runs on December 1 for the November 24 estimate; December 8 is the first scheduled processing of the December 1 estimate. Do not report production activation or a successful first eligible production pair until that run has completed and been checked.
 
 The development test suite enforces at least 85% statement coverage with `pytest-cov`.
 
