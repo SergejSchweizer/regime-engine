@@ -2,7 +2,7 @@
 
 The [policy candidate](../data/regime_identity_policy_v1.json) and its
 [SHA-256 sidecar](../data/regime_identity_policy_v1.sha256) are prepared for
-review. The candidate is inactive pending cron configuration. The user selected the K5 reference on 2026-11-29; see [the selection record](identity-reference-decision.md).
+review. The policy is configured in cron and first becomes effective for the 2026-12-01 estimate. The first eligible production pair has not yet run. The user selected the K5 reference on 2026-11-29; see [the selection record](identity-reference-decision.md).
 
 ## Reference selection and timing
 
@@ -36,8 +36,7 @@ review of this candidate. The user selected the K5 reference on 2026-11-29; this
 [Replay timing](identity-rollout-evidence/replay-timing.txt)
 
 The registry resolves neither epoch for the 2026-11-24 estimate or any cutoff
-before 2026-12-02T00:00:00Z. If authorized for use, both epochs would first
-apply to the 2026-12-01 estimate. At 17:00 and 17:01 CET on December 1 the
+before 2026-12-02T00:00:00Z. Both epochs first apply to the 2026-12-01 estimate. At 17:00 and 17:01 CET on December 1 the
 normal jobs still resolve the November 24 estimate. December 8 is the first
 regular processing date for the December 1 estimate. [Cutoff implementation](../src/regime_engine/dates.py) ·
 [Observed schedule](identity-rollout-evidence/README.md#availability-review-and-effective-date)
