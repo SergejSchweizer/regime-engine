@@ -125,7 +125,7 @@ Candidate labels for the 2026-11-24 local states: K4: state 0 `Mid USD+`, state 
 
 The matcher accepts pair-specific roundoff up to eight float64 epsilons times the geometric mean of feature variances, while retaining the relative tolerance and positive-definite checks. The verified 2024-01-09 comparison and both adjacent weeks pass without changing Gold data.
 
-### RE-013 — PR: Versioned reference and label policy — planned
+### RE-013 — PR: Versioned reference and label policy — infrastructure implemented; anchors pending replay
 
 **Depends on:** RE-012. Define an immutable, checksum-verified local policy and validated reference per K and epoch: reference estimate/manifest digest, ordered feature tuple and hash, reference cutoff, approval/availability timestamp, effective cutoff, matching thresholds, stable IDs, short English labels, and reviewable feature-profile evidence.
 
@@ -134,6 +134,8 @@ The matcher accepts pair-specific roundoff up to eight float64 epsilons times th
 - [ ] Reject invalid hashes, wrong K or feature tuple, duplicate IDs or labels within a policy, missing fields, and a reference or approval unavailable before activation. K4 and K5 IDs cannot collide in meaning.
 - [ ] Resolve the applicable version by cutoff; pre-activation cutoffs have no stable identity. Adding a later policy does not change the earlier policy or its effective digest.
 - [ ] Labels describe measured features and do not imply bull/bear ETF returns without separate evidence. Document anchor selection, review, activation and version changes; label examples above remain provisional until reviewed.
+
+Policy loading, validation, reference verification and review guidance are implemented. The reviewed reference epochs and their activation remain pending the forward replay and rollout.
 
 ### RE-014 — PR: Deterministic identity mapping — planned
 
