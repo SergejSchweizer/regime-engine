@@ -377,6 +377,141 @@ def _stream_database_rows(
         cursor.close()
 
 
+def _verify_active_keys(
+    connection: psycopg.Connection, schema: str, k: int, *, identity: bool
+) -> None:
+    table = f"k{k}"
+    table_name = f"{schema}.{table}"
+    columns = connection.execute(
+        "SELECT a.attname::text, format_type(a.atttypid, a.atttypmod), a.attnotnull, "
+        "a.attidentity::text, a.attgenerated::text, pg_get_expr(d.adbin, d.adrelid) "
+        "FROM pg_attribute a LEFT JOIN pg_attrdef d "
+        "ON d.adrelid=a.attrelid AND d.adnum=a.attnum "
+        "WHERE a.attrelid=%s::regclass AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum",
+        (table_name,),
+    ).fetchall()
+    expected_columns = [
+        ("as_of_date", "timestamp with time zone", True, "", "", None),
+        ("payload", "jsonb", True, "", "", None),
+        ("published_at", "timestamp with time zone", True, "", "", "now()"),
+    ]
+    if identity:
+        expected_columns.append(("id", "bigint", True, "a", "", None))
+    if columns != expected_columns:
+        raise RuntimeError(f"PostgreSQL K={k} has unexpected active summary column definitions")
+
+    primary_key = "id" if identity else "as_of_date"
+    expected_keys = {f"{table}_pkey": ("p", f"PRIMARY KEY ({primary_key})")}
+    expected_indexes = {f"{table}_pkey": primary_key}
+    if identity:
+        expected_keys[f"{table}_as_of_date_key"] = ("u", "UNIQUE (as_of_date)")
+        expected_indexes[f"{table}_as_of_date_key"] = "as_of_date"
+    constraints = connection.execute(
+        "SELECT conname::text, contype::text, pg_get_constraintdef(oid,false), convalidated "
+        "FROM pg_constraint WHERE conrelid=%s::regclass AND contype NOT IN ('c', 'n')",
+        (table_name,),
+    ).fetchall()
+    if {name: (kind, definition) for name, kind, definition, _ in constraints} != expected_keys or (
+        any(not validated for _, _, _, validated in constraints)
+    ):
+        raise RuntimeError(f"PostgreSQL K={k} has unexpected active summary key constraints")
+
+    indexes = connection.execute(
+        "SELECT c.relname::text, pg_get_indexdef(i.indexrelid), i.indisvalid, i.indisready "
+        "FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid WHERE i.indrelid=%s::regclass",
+        (table_name,),
+    ).fetchall()
+    if sorted(indexes) != sorted(
+        (
+            name,
+            f"CREATE UNIQUE INDEX {name} ON {table_name} USING btree ({column})",
+            True,
+            True,
+        )
+        for name, column in expected_indexes.items()
+    ):
+        raise RuntimeError(f"PostgreSQL K={k} has unexpected active summary indexes")
+
+    if identity:
+        sequence = connection.execute(
+            "SELECT sequence_namespace.nspname::text, sequence_class.relname::text, "
+            "seqtypid::regtype::text, seqstart, seqincrement, seqmin, seqmax, "
+            "seqcache, seqcycle FROM pg_sequence "
+            "JOIN pg_class AS sequence_class ON sequence_class.oid=seqrelid "
+            "JOIN pg_namespace AS sequence_namespace "
+            "ON sequence_namespace.oid=sequence_class.relnamespace "
+            "WHERE seqrelid=pg_get_serial_sequence(%s, 'id')::regclass",
+            (table_name,),
+        ).fetchone()
+        if sequence is None or sequence[2:] != ("bigint", 1, 1, 1, 2**63 - 1, 1, False):
+            raise RuntimeError(f"PostgreSQL K={k} has an unexpected identity sequence")
+        try:
+            last_value, is_called = connection.execute(
+                sql.SQL("SELECT last_value, is_called FROM {}.{}").format(
+                    sql.Identifier(sequence[0]), sql.Identifier(sequence[1])
+                )
+            ).fetchone()
+        except psycopg.errors.InsufficientPrivilege as exc:
+            raise RuntimeError(
+                "Identity sequence position is not visible to this role. "
+                "Run migration verification as a PostgreSQL administrator or grant "
+                "SELECT on both identity sequences."
+            ) from exc
+        maximum_id = connection.execute(
+            sql.SQL("SELECT max(id) FROM {}.{}").format(_identifier(schema), _identifier(table))
+        ).fetchone()[0]
+        next_value = last_value + (1 if is_called else 0)
+        if next_value < 1 or next_value > 2**63 - 1:
+            raise RuntimeError(
+                f"PostgreSQL K={k} identity sequence is exhausted or out of range: "
+                f"next value {next_value} is outside 1..{2**63 - 1}"
+            )
+        if maximum_id is not None and next_value <= maximum_id:
+            raise RuntimeError(
+                f"PostgreSQL K={k} identity sequence would next issue {next_value}, "
+                f"which is not above max(id) {maximum_id}"
+            )
+
+
+def _verify_no_row_level_security(connection: psycopg.Connection, schema: str) -> None:
+    tables = (f"{schema}.k4", f"{schema}.k5")
+    rls_enabled = connection.execute(
+        "SELECT c.relname::text FROM pg_class c "
+        "WHERE c.oid IN (%s::regclass, %s::regclass) AND c.relrowsecurity "
+        "ORDER BY c.relname",
+        tables,
+    ).fetchall()
+    if rls_enabled:
+        raise RuntimeError(
+            "PostgreSQL K4/K5 have row-level security enabled: "
+            + ", ".join(row[0] for row in rls_enabled)
+        )
+
+
+def _verify_no_inbound_foreign_keys(connection: psycopg.Connection, schema: str) -> None:
+    tables = (f"{schema}.k4", f"{schema}.k5")
+    foreign_keys = connection.execute(
+        "SELECT constraint_namespace.nspname::text, constraint_class.relname::text, "
+        "constraint_row.conname::text "
+        "FROM pg_constraint AS constraint_row "
+        "JOIN pg_class AS constraint_class ON constraint_class.oid=constraint_row.conrelid "
+        "JOIN pg_namespace AS constraint_namespace "
+        "ON constraint_namespace.oid=constraint_class.relnamespace "
+        "WHERE constraint_row.contype='f' "
+        "AND constraint_row.confrelid IN (%s::regclass, %s::regclass) "
+        "ORDER BY constraint_namespace.nspname, constraint_class.relname, constraint_row.conname",
+        tables,
+    ).fetchall()
+    if foreign_keys:
+        raise RuntimeError(
+            "PostgreSQL K4/K5 have inbound foreign keys: "
+            + ", ".join(
+                f"{schema_name}.{table_name}.{name}"
+                for schema_name, table_name, name in foreign_keys
+            )
+        )
+
+
 def _read_database_rows(
     connection: psycopg.Connection,
     schema: str,
@@ -387,6 +522,7 @@ def _read_database_rows(
     connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
     connection.execute("SET LOCAL search_path = pg_catalog, pg_temp")
     connection.execute("SET LOCAL TIME ZONE 'UTC'")
+    connection.execute("SET LOCAL row_security = off")
     session = (
         _bind_preflight_session(connection, bind_database) if bind_database is not None else None
     )
@@ -397,13 +533,15 @@ def _read_database_rows(
         if result != (True,):
             raise RuntimeError("PostgreSQL final verification lost its preflight target identity")
 
+    _verify_no_row_level_security(connection, schema)
+
     archive_schema_exists = connection.execute(
         "SELECT to_regnamespace('regime_engine_archive') IS NOT NULL"
     ).fetchone()[0]
     rows: dict[int, list[PublishedRow]] = {}
     digests = {}
     table_layouts: set[bool] = set()
-    date_keyed_layouts: set[bool] = set()
+    active_layouts: set[int] = set()
     for k in (4, 5):
         table_name = f"{schema}.k{k}"
         columns = connection.execute(
@@ -413,54 +551,11 @@ def _read_database_rows(
             (table_name,),
         ).fetchall()
         column_names = [row[0] for row in columns]
-        date_keyed = column_names == ["as_of_date", "payload", "published_at"]
-        if date_keyed:
-            date_keyed_layouts.add(True)
-            types = connection.execute(
-                "SELECT attname::text, atttypid::regtype::text, attnotnull "
-                "FROM pg_attribute WHERE attrelid=%s::regclass AND attnum>0 AND NOT attisdropped "
-                "ORDER BY attnum",
-                (table_name,),
-            ).fetchall()
-            if types != [
-                ("as_of_date", "timestamp with time zone", True),
-                ("payload", "jsonb", True),
-                ("published_at", "timestamp with time zone", True),
-            ]:
-                raise RuntimeError(f"PostgreSQL K={k} has unexpected date-keyed column types")
-            keys = connection.execute(
-                "SELECT array_agg(a.attname::text ORDER BY u.ordinality), c.condeferrable "
-                "FROM pg_constraint c CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY "
-                "u(attnum,ordinality) JOIN pg_attribute a ON a.attrelid=c.conrelid "
-                "AND a.attnum=u.attnum WHERE c.conrelid=%s::regclass AND c.contype='p' "
-                "GROUP BY c.condeferrable",
-                (table_name,),
-            ).fetchall()
-            if keys != [(["as_of_date"], False)]:
-                raise RuntimeError(f"PostgreSQL K={k} must use as_of_date as its primary key")
-            index_rows = connection.execute(
-                "SELECT indexname::text,indexdef::text FROM pg_indexes "
-                "WHERE schemaname=%s AND tablename=%s ORDER BY indexname",
-                (schema, f"k{k}"),
-            ).fetchall()
-            if index_rows != [
-                (
-                    f"k{k}_pkey",
-                    f"CREATE UNIQUE INDEX k{k}_pkey ON {schema}.k{k} USING btree (as_of_date)",
-                )
-            ]:
-                raise RuntimeError(f"PostgreSQL K={k} has unexpected date-keyed indexes")
-            constraints = connection.execute(
-                "SELECT conname::text FROM pg_constraint WHERE conrelid=%s::regclass "
-                "ORDER BY conname",
-                (table_name,),
-            ).fetchall()
-            if constraints != [
-                (f"k{k}_pkey",),
-                (f"k{k}_summary_integrity",),
-                (f"k{k}_utc_midnight",),
-            ]:
-                raise RuntimeError(f"PostgreSQL K={k} has unexpected date-keyed constraints")
+        active_columns = ["as_of_date", "payload", "published_at"]
+        identity = column_names == [*active_columns, "id"]
+        if identity or column_names == active_columns:
+            active_layouts.add(8 if identity else 7)
+            _verify_active_keys(connection, schema, k, identity=identity)
             check_constraints = connection.execute(
                 "SELECT conname::text,pg_get_constraintdef(oid,false),convalidated "
                 "FROM pg_constraint WHERE conrelid=%s::regclass AND contype='c' "
@@ -669,7 +764,7 @@ def _read_database_rows(
         if primary_key != (expected_key, False):
             raise RuntimeError(f"PostgreSQL K={k} has an unexpected or missing primary key")
         table_layouts.add(not has_row_index)
-        date_keyed_layouts.add(False)
+        active_layouts.add(0)
         order_sql = _ROW_ORDER_SQL if has_row_index else 'estimate_id COLLATE "C"'
         selected_columns = (
             "estimate_id,row_index,as_of_date,record_type,observation_ts,"
@@ -694,8 +789,17 @@ def _read_database_rows(
         digests[k] = digest.hexdigest()
     if len(table_layouts) != 1:
         raise RuntimeError("PostgreSQL K4/K5 table schemas are mixed between legacy and compact")
-    if len(date_keyed_layouts) != 1:
-        raise RuntimeError("PostgreSQL K4/K5 table schemas are mixed before/after migration 007")
+    if len(active_layouts) != 1:
+        raise RuntimeError("PostgreSQL K4/K5 table schemas are mixed across migrations 007/008")
+    if active_layouts in ({7}, {8}):
+        _verify_no_inbound_foreign_keys(connection, schema)
+        tables = connection.execute(
+            "SELECT relname::text FROM pg_class WHERE relnamespace=%s::regnamespace "
+            "AND relkind IN ('r', 'p', 'f') ORDER BY relname",
+            (schema,),
+        ).fetchall()
+        if tables != [("k4",), ("k5",)]:
+            raise RuntimeError(f"PostgreSQL {schema} must contain exactly the K4 and K5 tables")
     connection.commit()
     return DatabaseSnapshot(
         rows,
@@ -703,7 +807,7 @@ def _read_database_rows(
         session,
         table_layouts.pop(),
         archive_schema_exists,
-        date_keyed_layouts == {True},
+        0 not in active_layouts,
     )
 
 
