@@ -1,0 +1,106 @@
+{
+  "schema_version": "regime-identity-policy.v1",
+  "epochs": [
+    {
+      "k": 4,
+      "namespace": "k4",
+      "policy_id": "re018-k4-2026-12-01-candidate-v1",
+      "effective_cutoff_utc": "2026-12-02T00:00:00Z",
+      "reference": {
+        "estimate_id": "55b19a86be9bf161b093104e7c7cfef5e68a33ce8cdab23385b1f8aa367b72a7",
+        "manifest_sha256": "2b9523e55622d7d39a5707441202b3c2d3c3ae85e327190c3cd7a7ece1f1d0d5",
+        "cutoff_utc": "2023-11-29T00:00:00Z",
+        "available_at_utc": "2026-11-29T15:17:24.725578Z",
+        "features": [
+          "vstoxx_log_level",
+          "vstoxx_delta_1obs",
+          "usd_broad_log_level",
+          "usd_broad_delta_20obs",
+          "vix_return_geom_20obs_pct"
+        ],
+        "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0"
+      },
+      "reviewed_at_utc": "2026-11-29T15:24:17.472812Z",
+      "approved_at_utc": "2026-11-29T15:25:14.650451Z",
+      "matching_thresholds": {
+        "distance": 0.7,
+        "ambiguity_margin": 0.05
+      },
+      "identities": [
+        {
+          "stable_id": "mid_vol_high_usd",
+          "label": "Mid Vol High USD",
+          "feature_profile": "Higher of the two intermediate VSTOXX log means and second-highest USD log mean. Native means vstoxx_log_level=3.138759, vstoxx_delta_1obs=-0.017665, usd_broad_log_level=4.734626, usd_broad_delta_20obs=0.331100, vix_return_geom_20obs_pct=0.030540."
+        },
+        {
+          "stable_id": "mid_vol_low_usd",
+          "label": "Mid Vol Low USD",
+          "feature_profile": "Lower of the two intermediate VSTOXX log means and lowest USD log mean. Native means vstoxx_log_level=3.023130, vstoxx_delta_1obs=-0.024831, usd_broad_log_level=4.530277, usd_broad_delta_20obs=-0.199286, vix_return_geom_20obs_pct=-0.016260."
+        },
+        {
+          "stable_id": "high_vol",
+          "label": "High Vol",
+          "feature_profile": "Highest means for VSTOXX log level, VSTOXX one-observation change, and VIX 20-observation geometric return. Native means vstoxx_log_level=3.615815, vstoxx_delta_1obs=0.132402, usd_broad_log_level=4.595513, usd_broad_delta_20obs=1.069887, vix_return_geom_20obs_pct=0.354392."
+        },
+        {
+          "stable_id": "low_vol_high_usd",
+          "label": "Low Vol High USD",
+          "feature_profile": "Lowest VSTOXX log mean and highest USD log mean. Native means vstoxx_log_level=2.738206, vstoxx_delta_1obs=-0.045439, usd_broad_log_level=4.753644, usd_broad_delta_20obs=-0.172399, vix_return_geom_20obs_pct=-0.052359."
+        }
+      ]
+    },
+    {
+      "k": 5,
+      "namespace": "k5",
+      "policy_id": "re018-k5-2026-12-01-candidate-v1",
+      "effective_cutoff_utc": "2026-12-02T00:00:00Z",
+      "reference": {
+        "estimate_id": "5564d38c16e1e845770f0aa4ec509d8a6a8c0fb944c3128cfa964965706a913f",
+        "manifest_sha256": "916cbf1c9fbc9026d0a595adf85b351b4b4c38e2f7728e1ef52579b9c8a10c70",
+        "cutoff_utc": "2023-11-29T00:00:00Z",
+        "available_at_utc": "2026-11-29T15:17:24.725578Z",
+        "features": [
+          "vstoxx_log_level",
+          "vstoxx_delta_1obs",
+          "move_log_return_5obs",
+          "usd_broad_log_level",
+          "vix1y_volatility_5obs"
+        ],
+        "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134"
+      },
+      "reviewed_at_utc": "2026-11-29T15:24:17.472812Z",
+      "approved_at_utc": "2026-11-29T15:25:14.650451Z",
+      "matching_thresholds": {
+        "distance": 0.7,
+        "ambiguity_margin": 0.05
+      },
+      "identities": [
+        {
+          "stable_id": "low_vol_low_usd",
+          "label": "Low Vol Low USD",
+          "feature_profile": "Second-lowest VSTOXX and USD log means. Native means vstoxx_log_level=2.896796, vstoxx_delta_1obs=-0.031094, move_log_return_5obs=0.000378, usd_broad_log_level=4.539819, vix1y_volatility_5obs=0.017625."
+        },
+        {
+          "stable_id": "low_vol_high_usd",
+          "label": "Low Vol High USD",
+          "feature_profile": "Lowest VSTOXX log mean and highest USD log mean. Native means vstoxx_log_level=2.728943, vstoxx_delta_1obs=-0.033524, move_log_return_5obs=-0.009657, usd_broad_log_level=4.753299, vix1y_volatility_5obs=0.013273."
+        },
+        {
+          "stable_id": "mid_vol_high_usd",
+          "label": "Mid Vol High USD",
+          "feature_profile": "Middle VSTOXX log mean and second-highest USD log mean. Native means vstoxx_log_level=3.118102, vstoxx_delta_1obs=-0.025626, move_log_return_5obs=0.006629, usd_broad_log_level=4.734058, vix1y_volatility_5obs=0.020948."
+        },
+        {
+          "stable_id": "high_vol",
+          "label": "High Vol",
+          "feature_profile": "Highest means for VSTOXX log level, VSTOXX one-observation change, MOVE five-observation log return, and VIX1Y five-observation volatility. Native means vstoxx_log_level=3.650161, vstoxx_delta_1obs=0.120076, move_log_return_5obs=0.022142, usd_broad_log_level=4.624722, vix1y_volatility_5obs=0.045921."
+        },
+        {
+          "stable_id": "high_vol_low_usd",
+          "label": "High Vol Low USD",
+          "feature_profile": "Second-highest VSTOXX log mean and lowest USD log mean. Native means vstoxx_log_level=3.239709, vstoxx_delta_1obs=-0.041597, move_log_return_5obs=-0.007447, usd_broad_log_level=4.510688, vix1y_volatility_5obs=0.020813."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,4167 @@
+{
+  "candidates": [
+    {
+      "id": "ref_20131126",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2013-11-27T03:00:00+00:00",
+            "effective_cutoff_utc": "2013-12-04T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.3000205, vstoxx_delta_1obs=-0.063771447, usd_broad_log_level=4.5350169, usd_broad_delta_20obs=-0.59555068, vix_return_geom_20obs_pct=-0.058653951. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7655209, vstoxx_delta_1obs=-0.045282155, usd_broad_log_level=4.5624666, usd_broad_delta_20obs=-0.33285623, vix_return_geom_20obs_pct=-0.053031669. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.7037487, vstoxx_delta_1obs=0.055590996, usd_broad_log_level=4.5443252, usd_broad_delta_20obs=1.5113154, vix_return_geom_20obs_pct=0.22097321. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.065431, vstoxx_delta_1obs=0.025247119, usd_broad_log_level=4.5107865, usd_broad_delta_20obs=-0.24004232, vix_return_geom_20obs_pct=0.051616184. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.7
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20131126",
+            "reference": {
+              "available_at_utc": "2013-11-27T01:00:00+00:00",
+              "cutoff_utc": "2013-11-27T00:00:00+00:00",
+              "estimate_id": "63ff9ab34df3d6c41fbc0ce73b3c4a6f29ff81c9efcebdf32e7a6e5fc688f029",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "37d28e09a417fe2803194a8000e909d7440178f5548dca66e451f13433c42c30"
+            },
+            "reviewed_at_utc": "2013-11-27T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2013-11-27T03:00:00+00:00",
+            "effective_cutoff_utc": "2013-12-04T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0517422, vstoxx_delta_1obs=0.087979846, move_log_return_5obs=0.011489721, usd_broad_log_level=4.5273822, vix1y_volatility_5obs=0.031357257. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.7767069, vstoxx_delta_1obs=0.06916311, move_log_return_5obs=0.010741469, usd_broad_log_level=4.562045, vix1y_volatility_5obs=0.037642153. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.872427, vstoxx_delta_1obs=-0.06408652, move_log_return_5obs=-0.00021810235, usd_broad_log_level=4.5381673, vix1y_volatility_5obs=0.01287145. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.2931699, vstoxx_delta_1obs=-0.06569773, move_log_return_5obs=-0.0073938139, usd_broad_log_level=4.5309871, vix1y_volatility_5obs=0.019320325. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1457556, vstoxx_delta_1obs=-0.001291988, move_log_return_5obs=-0.0040784793, usd_broad_log_level=4.4749766, vix1y_volatility_5obs=0.022555028. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.7
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20131126",
+            "reference": {
+              "available_at_utc": "2013-11-27T01:00:00+00:00",
+              "cutoff_utc": "2013-11-27T00:00:00+00:00",
+              "estimate_id": "1b2ef7589e1a7a7e2cb81ab8edca1a5f69c67546e398e02367c4cc2d475c117f",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "a6798a5ad5177fc3f9eb614251d02e130496727bac9630741c9fd412557db2f1"
+            },
+            "reviewed_at_utc": "2013-11-27T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    },
+    {
+      "id": "ref_20231128",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2023-11-29T03:00:00+00:00",
+            "effective_cutoff_utc": "2023-12-06T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1387588, vstoxx_delta_1obs=-0.017664873, usd_broad_log_level=4.7346265, usd_broad_delta_20obs=0.33109972, vix_return_geom_20obs_pct=0.03053986. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0231301, vstoxx_delta_1obs=-0.024831481, usd_broad_log_level=4.5302766, usd_broad_delta_20obs=-0.19928648, vix_return_geom_20obs_pct=-0.016260325. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6158149, vstoxx_delta_1obs=0.13240151, usd_broad_log_level=4.5955132, usd_broad_delta_20obs=1.0698865, vix_return_geom_20obs_pct=0.35439189. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7382056, vstoxx_delta_1obs=-0.045438865, usd_broad_log_level=4.7536437, usd_broad_delta_20obs=-0.17239899, vix_return_geom_20obs_pct=-0.052358756. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.7
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20231128",
+            "reference": {
+              "available_at_utc": "2023-11-29T01:00:00+00:00",
+              "cutoff_utc": "2023-11-29T00:00:00+00:00",
+              "estimate_id": "55b19a86be9bf161b093104e7c7cfef5e68a33ce8cdab23385b1f8aa367b72a7",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "2b9523e55622d7d39a5707441202b3c2d3c3ae85e327190c3cd7a7ece1f1d0d5"
+            },
+            "reviewed_at_utc": "2023-11-29T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2023-11-29T03:00:00+00:00",
+            "effective_cutoff_utc": "2023-12-06T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.8967964, vstoxx_delta_1obs=-0.031093831, move_log_return_5obs=0.00037768407, usd_broad_log_level=4.5398191, vix1y_volatility_5obs=0.017624751. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7289426, vstoxx_delta_1obs=-0.033523915, move_log_return_5obs=-0.00965675, usd_broad_log_level=4.7532988, vix1y_volatility_5obs=0.01327309. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1181024, vstoxx_delta_1obs=-0.025626155, move_log_return_5obs=0.0066286476, usd_broad_log_level=4.7340575, vix1y_volatility_5obs=0.020947764. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6501608, vstoxx_delta_1obs=0.12007595, move_log_return_5obs=0.022141668, usd_broad_log_level=4.6247221, vix1y_volatility_5obs=0.045920828. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.2397089, vstoxx_delta_1obs=-0.04159723, move_log_return_5obs=-0.0074468695, usd_broad_log_level=4.5106877, vix1y_volatility_5obs=0.020813323. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.7
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20231128",
+            "reference": {
+              "available_at_utc": "2023-11-29T01:00:00+00:00",
+              "cutoff_utc": "2023-11-29T00:00:00+00:00",
+              "estimate_id": "5564d38c16e1e845770f0aa4ec509d8a6a8c0fb944c3128cfa964965706a913f",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "916cbf1c9fbc9026d0a595adf85b351b4b4c38e2f7728e1ef52579b9c8a10c70"
+            },
+            "reviewed_at_utc": "2023-11-29T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    },
+    {
+      "id": "ref_20240102",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2024-01-03T03:00:00+00:00",
+            "effective_cutoff_utc": "2024-01-10T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0231279, vstoxx_delta_1obs=-0.024829366, usd_broad_log_level=4.5302768, usd_broad_delta_20obs=-0.19929154, vix_return_geom_20obs_pct=-0.016256018. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.139513, vstoxx_delta_1obs=-0.017405458, usd_broad_log_level=4.7346925, usd_broad_delta_20obs=0.32846534, vix_return_geom_20obs_pct=0.030827845. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7351109, vstoxx_delta_1obs=-0.045298483, usd_broad_log_level=4.7542727, usd_broad_delta_20obs=-0.20330915, vix_return_geom_20obs_pct=-0.053588378. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6159022, vstoxx_delta_1obs=0.13275349, usd_broad_log_level=4.5954753, usd_broad_delta_20obs=1.0699885, vix_return_geom_20obs_pct=0.3544416. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.7
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20240102",
+            "reference": {
+              "available_at_utc": "2024-01-03T01:00:00+00:00",
+              "cutoff_utc": "2024-01-03T00:00:00+00:00",
+              "estimate_id": "e22e2f7ec8a1ee779c7a2092a50df4a88e08ae9532752e4569212958036d9560",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "cc5103626a6c8b0b72447db62187856e0fff67dd684b31b0c651612ddc967d15"
+            },
+            "reviewed_at_utc": "2024-01-03T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2024-01-03T03:00:00+00:00",
+            "effective_cutoff_utc": "2024-01-10T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.8967309, vstoxx_delta_1obs=-0.031374475, move_log_return_5obs=0.00030483157, usd_broad_log_level=4.53982, vix1y_volatility_5obs=0.017621228. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.713873, vstoxx_delta_1obs=-0.025052397, move_log_return_5obs=-0.0075572857, usd_broad_log_level=4.7523189, vix1y_volatility_5obs=0.013146576. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.2401274, vstoxx_delta_1obs=-0.041471917, move_log_return_5obs=-0.0073411318, usd_broad_log_level=4.5107043, vix1y_volatility_5obs=0.020846811. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6257747, vstoxx_delta_1obs=0.11495788, move_log_return_5obs=0.028602806, usd_broad_log_level=4.6362628, vix1y_volatility_5obs=0.044876708. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1095843, vstoxx_delta_1obs=-0.034779249, move_log_return_5obs=0.001360045, usd_broad_log_level=4.7347985, vix1y_volatility_5obs=0.020369421. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.7
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20240102",
+            "reference": {
+              "available_at_utc": "2024-01-03T01:00:00+00:00",
+              "cutoff_utc": "2024-01-03T00:00:00+00:00",
+              "estimate_id": "4f7ea68543636176b5f63f454a4d36cf5f414c1a46dceb46ddad2f3656309b02",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "b1cc1b32f2a495584caf618d5a670f05a2cf8b1bbfa1bd081be45674768c5a84"
+            },
+            "reviewed_at_utc": "2024-01-03T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    },
+    {
+      "id": "ref_20250624",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2025-06-25T03:00:00+00:00",
+            "effective_cutoff_utc": "2025-07-02T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7417282, vstoxx_delta_1obs=-0.030047598, usd_broad_log_level=4.7692546, usd_broad_delta_20obs=-0.090545345, vix_return_geom_20obs_pct=-0.039578491. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1318742, vstoxx_delta_1obs=-0.021032613, usd_broad_log_level=4.7370432, usd_broad_delta_20obs=0.27525643, vix_return_geom_20obs_pct=0.038764801. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6160197, vstoxx_delta_1obs=0.13865272, usd_broad_log_level=4.6068254, usd_broad_delta_20obs=1.0245031, vix_return_geom_20obs_pct=0.35536105. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0241048, vstoxx_delta_1obs=-0.024256273, usd_broad_log_level=4.5303081, usd_broad_delta_20obs=-0.1992169, vix_return_geom_20obs_pct=-0.015657092. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.7
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20250624",
+            "reference": {
+              "available_at_utc": "2025-06-25T01:00:00+00:00",
+              "cutoff_utc": "2025-06-25T00:00:00+00:00",
+              "estimate_id": "ce02f69ccec4e8dc7dc15ec1bb9a21c157549fe4816faf3e0b9afc42b0fc1e2c",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "0688ddb16702c3fb9cbb5106bb5998d0a833273d7bf89d4e5e5c8196c0f140de"
+            },
+            "reviewed_at_utc": "2025-06-25T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2025-06-25T03:00:00+00:00",
+            "effective_cutoff_utc": "2025-07-02T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7137045, vstoxx_delta_1obs=-0.027851087, move_log_return_5obs=-0.0074907847, usd_broad_log_level=4.7655185, vix1y_volatility_5obs=0.01324498. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.2407019, vstoxx_delta_1obs=-0.041465053, move_log_return_5obs=-0.0072679594, usd_broad_log_level=4.5107276, vix1y_volatility_5obs=0.020873513. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.8969923, vstoxx_delta_1obs=-0.030916974, move_log_return_5obs=0.00049611475, usd_broad_log_level=4.5398148, vix1y_volatility_5obs=0.017636592. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6051011, vstoxx_delta_1obs=0.13929088, move_log_return_5obs=0.029885238, usd_broad_log_level=4.6498332, vix1y_volatility_5obs=0.046367703. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0928895, vstoxx_delta_1obs=-0.033501279, move_log_return_5obs=1.8521617e-05, usd_broad_log_level=4.7416881, vix1y_volatility_5obs=0.020813738. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.7
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20250624",
+            "reference": {
+              "available_at_utc": "2025-06-25T01:00:00+00:00",
+              "cutoff_utc": "2025-06-25T00:00:00+00:00",
+              "estimate_id": "93cec9394d3dadb8deecb0e3a698284be2f05accb1bdd9cc4c7b16fc53376b53",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "1be90112c41f6205d2ac48fbc7a3f8e22967a5359f46095084f0ffd83713e0c9"
+            },
+            "reviewed_at_utc": "2025-06-25T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    },
+    {
+      "id": "ref_20251230",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2025-12-31T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-01-07T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7539045, vstoxx_delta_1obs=-0.032388335, usd_broad_log_level=4.7716588, usd_broad_delta_20obs=-0.10793844, vix_return_geom_20obs_pct=-0.039903569. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0240938, vstoxx_delta_1obs=-0.024233825, usd_broad_log_level=4.5303092, usd_broad_delta_20obs=-0.19922249, vix_return_geom_20obs_pct=-0.015653163. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6162519, vstoxx_delta_1obs=0.13651553, usd_broad_log_level=4.6066641, usd_broad_delta_20obs=1.025254, vix_return_geom_20obs_pct=0.35517643. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.13048, vstoxx_delta_1obs=-0.020661279, usd_broad_log_level=4.7365866, usd_broad_delta_20obs=0.29623693, vix_return_geom_20obs_pct=0.042446243. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.7
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20251230",
+            "reference": {
+              "available_at_utc": "2025-12-31T01:00:00+00:00",
+              "cutoff_utc": "2025-12-31T00:00:00+00:00",
+              "estimate_id": "9d89e855651127f469127c61fef0d9849f54c734c0022e0257571e82c02ecc9f",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "61184943957575722c24df4c7f06b3405c5aa8668043692e0fff4021de1765ea"
+            },
+            "reviewed_at_utc": "2025-12-31T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2025-12-31T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-01-07T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.264737, vstoxx_delta_1obs=-0.027854865, move_log_return_5obs=0.0041962784, usd_broad_log_level=4.5211854, vix1y_volatility_5obs=0.025016023. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.647056, vstoxx_delta_1obs=0.15979646, move_log_return_5obs=0.025609502, usd_broad_log_level=4.6446333, vix1y_volatility_5obs=0.049044574. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7240924, vstoxx_delta_1obs=-0.041504113, move_log_return_5obs=-0.013891314, usd_broad_log_level=4.7681437, vix1y_volatility_5obs=0.012640303. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0985869, vstoxx_delta_1obs=-0.01921283, move_log_return_5obs=0.0080683167, usd_broad_log_level=4.7435915, vix1y_volatility_5obs=0.021657447. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.9311233, vstoxx_delta_1obs=-0.045060312, move_log_return_5obs=-0.0111837, usd_broad_log_level=4.5254968, vix1y_volatility_5obs=0.014550685. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.7
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20251230",
+            "reference": {
+              "available_at_utc": "2025-12-31T01:00:00+00:00",
+              "cutoff_utc": "2025-12-31T00:00:00+00:00",
+              "estimate_id": "b58fc491f47e74f26bed056b6ad9b7ea3f923618208b56b3d0c45f46890bc10b",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "1cb0cc8188ce747f337c77b29517b009c99a990d2c6a227717aa7587774f2999"
+            },
+            "reviewed_at_utc": "2025-12-31T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    },
+    {
+      "id": "ref_20260331",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2026-04-01T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-04-08T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7600959, vstoxx_delta_1obs=-0.031887951, usd_broad_log_level=4.7719267, usd_broad_delta_20obs=-0.14791266, vix_return_geom_20obs_pct=-0.033036904. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1370021, vstoxx_delta_1obs=-0.0050196684, usd_broad_log_level=4.7358502, usd_broad_delta_20obs=0.38082641, vix_return_geom_20obs_pct=0.032061753. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0245953, vstoxx_delta_1obs=-0.024665434, usd_broad_log_level=4.5302254, usd_broad_delta_20obs=-0.19956057, vix_return_geom_20obs_pct=-0.015720909. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.5931352, vstoxx_delta_1obs=0.12650831, usd_broad_log_level=4.6148618, usd_broad_delta_20obs=0.93181855, vix_return_geom_20obs_pct=0.36638527. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.7
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20260331",
+            "reference": {
+              "available_at_utc": "2026-04-01T01:00:00+00:00",
+              "cutoff_utc": "2026-04-01T00:00:00+00:00",
+              "estimate_id": "824db2cdf661da63730560cf1cc168a5703cecc7a7aef8f34fc573ba1bb87764",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "f84d375ab1e49ec02f970cee7e47123a10a68272ffcaa039b4071c8b09716526"
+            },
+            "reviewed_at_utc": "2026-04-01T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2026-04-01T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-04-08T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1024605, vstoxx_delta_1obs=-0.0026163696, move_log_return_5obs=0.010574212, usd_broad_log_level=4.7444022, vix1y_volatility_5obs=0.021718631. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.8969785, vstoxx_delta_1obs=-0.030720562, move_log_return_5obs=0.0005061218, usd_broad_log_level=4.5398174, vix1y_volatility_5obs=0.017634309. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.2402154, vstoxx_delta_1obs=-0.041533512, move_log_return_5obs=-0.0073285517, usd_broad_log_level=4.5107304, vix1y_volatility_5obs=0.020844745. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6361783, vstoxx_delta_1obs=0.13891529, move_log_return_5obs=0.02479132, usd_broad_log_level=4.6340057, vix1y_volatility_5obs=0.048157158. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7272209, vstoxx_delta_1obs=-0.043137345, move_log_return_5obs=-0.014154026, usd_broad_log_level=4.7686547, vix1y_volatility_5obs=0.012673939. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.7
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20260331",
+            "reference": {
+              "available_at_utc": "2026-04-01T01:00:00+00:00",
+              "cutoff_utc": "2026-04-01T00:00:00+00:00",
+              "estimate_id": "126bba7dffc827f518808c58744f3d4d82ee5260aacfb695eeaac22143885761",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "33b94a97e5eef287a46af2176165e6c467dfd52b76dffd95aee9859a79e158e0"
+            },
+            "reviewed_at_utc": "2026-04-01T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    },
+    {
+      "id": "ref_20260630",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2026-07-01T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-07-08T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.758185, vstoxx_delta_1obs=-0.03146637, usd_broad_log_level=4.7715445, usd_broad_delta_20obs=-0.10193547, vix_return_geom_20obs_pct=-0.03185718. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1375397, vstoxx_delta_1obs=-0.02003924, usd_broad_log_level=4.7393053, usd_broad_delta_20obs=0.27999138, vix_return_geom_20obs_pct=0.037589528. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0240901, vstoxx_delta_1obs=-0.024337268, usd_broad_log_level=4.5303052, usd_broad_delta_20obs=-0.19914418, vix_return_geom_20obs_pct=-0.015722925. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6152754, vstoxx_delta_1obs=0.13667691, usd_broad_log_level=4.6067071, usd_broad_delta_20obs=1.0203751, vix_return_geom_20obs_pct=0.35565841. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.7
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20260630",
+            "reference": {
+              "available_at_utc": "2026-07-01T01:00:00+00:00",
+              "cutoff_utc": "2026-07-01T00:00:00+00:00",
+              "estimate_id": "825a4d4623eec54e29706309fb8a4aa1526ebbcc1bd63768b54622415a9ef76f",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "28f61af58d5731dc725eef45a2cf6f9e5e48e68d59a35343d0b643bea2a18b13"
+            },
+            "reviewed_at_utc": "2026-07-01T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2026-07-01T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-07-08T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6471202, vstoxx_delta_1obs=0.15454677, move_log_return_5obs=0.025434668, usd_broad_log_level=4.6440505, vix1y_volatility_5obs=0.049057621. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.9310279, vstoxx_delta_1obs=-0.045075436, move_log_return_5obs=-0.011179927, usd_broad_log_level=4.5255138, vix1y_volatility_5obs=0.014548906. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.2646389, vstoxx_delta_1obs=-0.028006897, move_log_return_5obs=0.0041690777, usd_broad_log_level=4.5211733, vix1y_volatility_5obs=0.025008071. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7257767, vstoxx_delta_1obs=-0.042344382, move_log_return_5obs=-0.014217344, usd_broad_log_level=4.7685619, vix1y_volatility_5obs=0.012714344. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1010757, vstoxx_delta_1obs=-0.015211045, move_log_return_5obs=0.0087619275, usd_broad_log_level=4.7460316, vix1y_volatility_5obs=0.021399244. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.7
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20260630",
+            "reference": {
+              "available_at_utc": "2026-07-01T01:00:00+00:00",
+              "cutoff_utc": "2026-07-01T00:00:00+00:00",
+              "estimate_id": "ce9ea41247ae8b7830405cc8829d3feff3b4f80495794c23c706fb11780e9b73",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "dcc5446bdfabf1528526dd8ee8176a54587aa968344f21e41e04c664c3808a98"
+            },
+            "reviewed_at_utc": "2026-07-01T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    },
+    {
+      "id": "ref_20260929",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2026-09-30T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-10-07T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7616043, vstoxx_delta_1obs=-0.029607895, usd_broad_log_level=4.772151, usd_broad_delta_20obs=-0.11206015, vix_return_geom_20obs_pct=-0.031743603. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6152913, vstoxx_delta_1obs=0.13695098, usd_broad_log_level=4.6067224, usd_broad_delta_20obs=1.0205075, vix_return_geom_20obs_pct=0.35565621. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0240915, vstoxx_delta_1obs=-0.024332316, usd_broad_log_level=4.5303052, usd_broad_delta_20obs=-0.19915169, vix_return_geom_20obs_pct=-0.015718333. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1370007, vstoxx_delta_1obs=-0.020534971, usd_broad_log_level=4.7391936, usd_broad_delta_20obs=0.28057571, vix_return_geom_20obs_pct=0.037451314. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.7
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20260929",
+            "reference": {
+              "available_at_utc": "2026-09-30T01:00:00+00:00",
+              "cutoff_utc": "2026-09-30T00:00:00+00:00",
+              "estimate_id": "0396e65496202882e42e1388e44f48a078d2e1ed8f125f0f316f4273d2933961",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "49807993865a2a54dacabf6bd649bd4b8ede1e5fe856e70cfdc8316196489bac"
+            },
+            "reviewed_at_utc": "2026-09-30T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2026-09-30T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-10-07T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6358306, vstoxx_delta_1obs=0.13948975, move_log_return_5obs=0.024822081, usd_broad_log_level=4.6340857, vix1y_volatility_5obs=0.048126264. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.8969676, vstoxx_delta_1obs=-0.030714663, move_log_return_5obs=0.00050656621, usd_broad_log_level=4.5398188, vix1y_volatility_5obs=0.017634071. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.2402071, vstoxx_delta_1obs=-0.041533239, move_log_return_5obs=-0.0073290657, usd_broad_log_level=4.5107301, vix1y_volatility_5obs=0.020844964. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7351412, vstoxx_delta_1obs=-0.039578946, move_log_return_5obs=-0.011741619, usd_broad_log_level=4.7697641, vix1y_volatility_5obs=0.012704639. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1033639, vstoxx_delta_1obs=-0.014174227, move_log_return_5obs=0.0085828517, usd_broad_log_level=4.7453099, vix1y_volatility_5obs=0.021481734. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.7
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20260929",
+            "reference": {
+              "available_at_utc": "2026-09-30T01:00:00+00:00",
+              "cutoff_utc": "2026-09-30T00:00:00+00:00",
+              "estimate_id": "1a88992329ee33b957d892900155e72d15d0940097471b7673418a731280aede",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "bcf38285416ffad11b73f0b5005d3c245a64a60b25831c2b41c3417113c463ab"
+            },
+            "reviewed_at_utc": "2026-09-30T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    },
+    {
+      "id": "ref_20261124",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2026-11-25T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-12-02T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1338592, vstoxx_delta_1obs=-0.015885312, usd_broad_log_level=4.7431503, usd_broad_delta_20obs=0.12315456, vix_return_geom_20obs_pct=0.039260579. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0241201, vstoxx_delta_1obs=-0.024186778, usd_broad_log_level=4.5303132, usd_broad_delta_20obs=-0.19919137, vix_return_geom_20obs_pct=-0.015615095. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6169219, vstoxx_delta_1obs=0.13683234, usd_broad_log_level=4.6069577, usd_broad_delta_20obs=1.0170015, vix_return_geom_20obs_pct=0.35521553. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7540199, vstoxx_delta_1obs=-0.025185983, usd_broad_log_level=4.7707965, usd_broad_delta_20obs=0.052090863, vix_return_geom_20obs_pct=-0.030131475. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.7
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20261124",
+            "reference": {
+              "available_at_utc": "2026-11-25T01:00:00+00:00",
+              "cutoff_utc": "2026-11-25T00:00:00+00:00",
+              "estimate_id": "9a744f0bfcadc91a8f6f5616b88d6b746125e8066d23727bcad4332d4c802140",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "0e426502f2dd78822807461ebd974083da440230ce029641428c8abdb268cf29"
+            },
+            "reviewed_at_utc": "2026-11-25T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2026-11-25T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-12-02T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7401121, vstoxx_delta_1obs=-0.036951774, move_log_return_5obs=-0.011350219, usd_broad_log_level=4.7703183, vix1y_volatility_5obs=0.012680194. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.8969854, vstoxx_delta_1obs=-0.030610223, move_log_return_5obs=0.00053649889, usd_broad_log_level=4.5398151, vix1y_volatility_5obs=0.017634355. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.2402812, vstoxx_delta_1obs=-0.041539185, move_log_return_5obs=-0.0073191869, usd_broad_log_level=4.5107331, vix1y_volatility_5obs=0.020847857. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6300367, vstoxx_delta_1obs=0.13759056, move_log_return_5obs=0.023784382, usd_broad_log_level=4.6357686, vix1y_volatility_5obs=0.048255593. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1033435, vstoxx_delta_1obs=-0.0068840367, move_log_return_5obs=0.0089315007, usd_broad_log_level=4.7456084, vix1y_volatility_5obs=0.02152202. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.7
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20261124",
+            "reference": {
+              "available_at_utc": "2026-11-25T01:00:00+00:00",
+              "cutoff_utc": "2026-11-25T00:00:00+00:00",
+              "estimate_id": "d33e83997d45184a76dd8995c17752fd0535f249f4660b828e572ab28e809859",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "0adb668e32436deccf2c28a9c2ca503ffd341a4d4368b7b0592063c425a94cb9"
+            },
+            "reviewed_at_utc": "2026-11-25T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    },
+    {
+      "id": "ref_20231128_d60",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2023-11-29T03:00:00+00:00",
+            "effective_cutoff_utc": "2023-12-06T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1387588, vstoxx_delta_1obs=-0.017664873, usd_broad_log_level=4.7346265, usd_broad_delta_20obs=0.33109972, vix_return_geom_20obs_pct=0.03053986. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0231301, vstoxx_delta_1obs=-0.024831481, usd_broad_log_level=4.5302766, usd_broad_delta_20obs=-0.19928648, vix_return_geom_20obs_pct=-0.016260325. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6158149, vstoxx_delta_1obs=0.13240151, usd_broad_log_level=4.5955132, usd_broad_delta_20obs=1.0698865, vix_return_geom_20obs_pct=0.35439189. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7382056, vstoxx_delta_1obs=-0.045438865, usd_broad_log_level=4.7536437, usd_broad_delta_20obs=-0.17239899, vix_return_geom_20obs_pct=-0.052358756. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.6
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20231128_d60",
+            "reference": {
+              "available_at_utc": "2023-11-29T01:00:00+00:00",
+              "cutoff_utc": "2023-11-29T00:00:00+00:00",
+              "estimate_id": "55b19a86be9bf161b093104e7c7cfef5e68a33ce8cdab23385b1f8aa367b72a7",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "2b9523e55622d7d39a5707441202b3c2d3c3ae85e327190c3cd7a7ece1f1d0d5"
+            },
+            "reviewed_at_utc": "2023-11-29T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2023-11-29T03:00:00+00:00",
+            "effective_cutoff_utc": "2023-12-06T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.8967964, vstoxx_delta_1obs=-0.031093831, move_log_return_5obs=0.00037768407, usd_broad_log_level=4.5398191, vix1y_volatility_5obs=0.017624751. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7289426, vstoxx_delta_1obs=-0.033523915, move_log_return_5obs=-0.00965675, usd_broad_log_level=4.7532988, vix1y_volatility_5obs=0.01327309. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1181024, vstoxx_delta_1obs=-0.025626155, move_log_return_5obs=0.0066286476, usd_broad_log_level=4.7340575, vix1y_volatility_5obs=0.020947764. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6501608, vstoxx_delta_1obs=0.12007595, move_log_return_5obs=0.022141668, usd_broad_log_level=4.6247221, vix1y_volatility_5obs=0.045920828. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.2397089, vstoxx_delta_1obs=-0.04159723, move_log_return_5obs=-0.0074468695, usd_broad_log_level=4.5106877, vix1y_volatility_5obs=0.020813323. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.6
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20231128_d60",
+            "reference": {
+              "available_at_utc": "2023-11-29T01:00:00+00:00",
+              "cutoff_utc": "2023-11-29T00:00:00+00:00",
+              "estimate_id": "5564d38c16e1e845770f0aa4ec509d8a6a8c0fb944c3128cfa964965706a913f",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "916cbf1c9fbc9026d0a595adf85b351b4b4c38e2f7728e1ef52579b9c8a10c70"
+            },
+            "reviewed_at_utc": "2023-11-29T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    },
+    {
+      "id": "ref_20231128_d85",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2023-11-29T03:00:00+00:00",
+            "effective_cutoff_utc": "2023-12-06T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1387588, vstoxx_delta_1obs=-0.017664873, usd_broad_log_level=4.7346265, usd_broad_delta_20obs=0.33109972, vix_return_geom_20obs_pct=0.03053986. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0231301, vstoxx_delta_1obs=-0.024831481, usd_broad_log_level=4.5302766, usd_broad_delta_20obs=-0.19928648, vix_return_geom_20obs_pct=-0.016260325. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6158149, vstoxx_delta_1obs=0.13240151, usd_broad_log_level=4.5955132, usd_broad_delta_20obs=1.0698865, vix_return_geom_20obs_pct=0.35439189. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7382056, vstoxx_delta_1obs=-0.045438865, usd_broad_log_level=4.7536437, usd_broad_delta_20obs=-0.17239899, vix_return_geom_20obs_pct=-0.052358756. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.85
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20231128_d85",
+            "reference": {
+              "available_at_utc": "2023-11-29T01:00:00+00:00",
+              "cutoff_utc": "2023-11-29T00:00:00+00:00",
+              "estimate_id": "55b19a86be9bf161b093104e7c7cfef5e68a33ce8cdab23385b1f8aa367b72a7",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "2b9523e55622d7d39a5707441202b3c2d3c3ae85e327190c3cd7a7ece1f1d0d5"
+            },
+            "reviewed_at_utc": "2023-11-29T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2023-11-29T03:00:00+00:00",
+            "effective_cutoff_utc": "2023-12-06T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.8967964, vstoxx_delta_1obs=-0.031093831, move_log_return_5obs=0.00037768407, usd_broad_log_level=4.5398191, vix1y_volatility_5obs=0.017624751. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7289426, vstoxx_delta_1obs=-0.033523915, move_log_return_5obs=-0.00965675, usd_broad_log_level=4.7532988, vix1y_volatility_5obs=0.01327309. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1181024, vstoxx_delta_1obs=-0.025626155, move_log_return_5obs=0.0066286476, usd_broad_log_level=4.7340575, vix1y_volatility_5obs=0.020947764. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6501608, vstoxx_delta_1obs=0.12007595, move_log_return_5obs=0.022141668, usd_broad_log_level=4.6247221, vix1y_volatility_5obs=0.045920828. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.2397089, vstoxx_delta_1obs=-0.04159723, move_log_return_5obs=-0.0074468695, usd_broad_log_level=4.5106877, vix1y_volatility_5obs=0.020813323. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.85
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20231128_d85",
+            "reference": {
+              "available_at_utc": "2023-11-29T01:00:00+00:00",
+              "cutoff_utc": "2023-11-29T00:00:00+00:00",
+              "estimate_id": "5564d38c16e1e845770f0aa4ec509d8a6a8c0fb944c3128cfa964965706a913f",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "916cbf1c9fbc9026d0a595adf85b351b4b4c38e2f7728e1ef52579b9c8a10c70"
+            },
+            "reviewed_at_utc": "2023-11-29T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    },
+    {
+      "id": "ref_20240102_d60",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2024-01-03T03:00:00+00:00",
+            "effective_cutoff_utc": "2024-01-10T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0231279, vstoxx_delta_1obs=-0.024829366, usd_broad_log_level=4.5302768, usd_broad_delta_20obs=-0.19929154, vix_return_geom_20obs_pct=-0.016256018. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.139513, vstoxx_delta_1obs=-0.017405458, usd_broad_log_level=4.7346925, usd_broad_delta_20obs=0.32846534, vix_return_geom_20obs_pct=0.030827845. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7351109, vstoxx_delta_1obs=-0.045298483, usd_broad_log_level=4.7542727, usd_broad_delta_20obs=-0.20330915, vix_return_geom_20obs_pct=-0.053588378. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6159022, vstoxx_delta_1obs=0.13275349, usd_broad_log_level=4.5954753, usd_broad_delta_20obs=1.0699885, vix_return_geom_20obs_pct=0.3544416. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.6
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20240102_d60",
+            "reference": {
+              "available_at_utc": "2024-01-03T01:00:00+00:00",
+              "cutoff_utc": "2024-01-03T00:00:00+00:00",
+              "estimate_id": "e22e2f7ec8a1ee779c7a2092a50df4a88e08ae9532752e4569212958036d9560",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "cc5103626a6c8b0b72447db62187856e0fff67dd684b31b0c651612ddc967d15"
+            },
+            "reviewed_at_utc": "2024-01-03T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2024-01-03T03:00:00+00:00",
+            "effective_cutoff_utc": "2024-01-10T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.8967309, vstoxx_delta_1obs=-0.031374475, move_log_return_5obs=0.00030483157, usd_broad_log_level=4.53982, vix1y_volatility_5obs=0.017621228. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.713873, vstoxx_delta_1obs=-0.025052397, move_log_return_5obs=-0.0075572857, usd_broad_log_level=4.7523189, vix1y_volatility_5obs=0.013146576. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.2401274, vstoxx_delta_1obs=-0.041471917, move_log_return_5obs=-0.0073411318, usd_broad_log_level=4.5107043, vix1y_volatility_5obs=0.020846811. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6257747, vstoxx_delta_1obs=0.11495788, move_log_return_5obs=0.028602806, usd_broad_log_level=4.6362628, vix1y_volatility_5obs=0.044876708. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1095843, vstoxx_delta_1obs=-0.034779249, move_log_return_5obs=0.001360045, usd_broad_log_level=4.7347985, vix1y_volatility_5obs=0.020369421. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.6
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20240102_d60",
+            "reference": {
+              "available_at_utc": "2024-01-03T01:00:00+00:00",
+              "cutoff_utc": "2024-01-03T00:00:00+00:00",
+              "estimate_id": "4f7ea68543636176b5f63f454a4d36cf5f414c1a46dceb46ddad2f3656309b02",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "b1cc1b32f2a495584caf618d5a670f05a2cf8b1bbfa1bd081be45674768c5a84"
+            },
+            "reviewed_at_utc": "2024-01-03T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    },
+    {
+      "id": "ref_20240102_d85",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2024-01-03T03:00:00+00:00",
+            "effective_cutoff_utc": "2024-01-10T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0231279, vstoxx_delta_1obs=-0.024829366, usd_broad_log_level=4.5302768, usd_broad_delta_20obs=-0.19929154, vix_return_geom_20obs_pct=-0.016256018. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.139513, vstoxx_delta_1obs=-0.017405458, usd_broad_log_level=4.7346925, usd_broad_delta_20obs=0.32846534, vix_return_geom_20obs_pct=0.030827845. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7351109, vstoxx_delta_1obs=-0.045298483, usd_broad_log_level=4.7542727, usd_broad_delta_20obs=-0.20330915, vix_return_geom_20obs_pct=-0.053588378. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6159022, vstoxx_delta_1obs=0.13275349, usd_broad_log_level=4.5954753, usd_broad_delta_20obs=1.0699885, vix_return_geom_20obs_pct=0.3544416. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.85
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20240102_d85",
+            "reference": {
+              "available_at_utc": "2024-01-03T01:00:00+00:00",
+              "cutoff_utc": "2024-01-03T00:00:00+00:00",
+              "estimate_id": "e22e2f7ec8a1ee779c7a2092a50df4a88e08ae9532752e4569212958036d9560",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "cc5103626a6c8b0b72447db62187856e0fff67dd684b31b0c651612ddc967d15"
+            },
+            "reviewed_at_utc": "2024-01-03T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2024-01-03T03:00:00+00:00",
+            "effective_cutoff_utc": "2024-01-10T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.8967309, vstoxx_delta_1obs=-0.031374475, move_log_return_5obs=0.00030483157, usd_broad_log_level=4.53982, vix1y_volatility_5obs=0.017621228. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.713873, vstoxx_delta_1obs=-0.025052397, move_log_return_5obs=-0.0075572857, usd_broad_log_level=4.7523189, vix1y_volatility_5obs=0.013146576. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.2401274, vstoxx_delta_1obs=-0.041471917, move_log_return_5obs=-0.0073411318, usd_broad_log_level=4.5107043, vix1y_volatility_5obs=0.020846811. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6257747, vstoxx_delta_1obs=0.11495788, move_log_return_5obs=0.028602806, usd_broad_log_level=4.6362628, vix1y_volatility_5obs=0.044876708. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1095843, vstoxx_delta_1obs=-0.034779249, move_log_return_5obs=0.001360045, usd_broad_log_level=4.7347985, vix1y_volatility_5obs=0.020369421. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.85
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20240102_d85",
+            "reference": {
+              "available_at_utc": "2024-01-03T01:00:00+00:00",
+              "cutoff_utc": "2024-01-03T00:00:00+00:00",
+              "estimate_id": "4f7ea68543636176b5f63f454a4d36cf5f414c1a46dceb46ddad2f3656309b02",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "b1cc1b32f2a495584caf618d5a670f05a2cf8b1bbfa1bd081be45674768c5a84"
+            },
+            "reviewed_at_utc": "2024-01-03T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    },
+    {
+      "id": "ref_20251230_d60",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2025-12-31T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-01-07T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7539045, vstoxx_delta_1obs=-0.032388335, usd_broad_log_level=4.7716588, usd_broad_delta_20obs=-0.10793844, vix_return_geom_20obs_pct=-0.039903569. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0240938, vstoxx_delta_1obs=-0.024233825, usd_broad_log_level=4.5303092, usd_broad_delta_20obs=-0.19922249, vix_return_geom_20obs_pct=-0.015653163. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6162519, vstoxx_delta_1obs=0.13651553, usd_broad_log_level=4.6066641, usd_broad_delta_20obs=1.025254, vix_return_geom_20obs_pct=0.35517643. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.13048, vstoxx_delta_1obs=-0.020661279, usd_broad_log_level=4.7365866, usd_broad_delta_20obs=0.29623693, vix_return_geom_20obs_pct=0.042446243. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.6
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20251230_d60",
+            "reference": {
+              "available_at_utc": "2025-12-31T01:00:00+00:00",
+              "cutoff_utc": "2025-12-31T00:00:00+00:00",
+              "estimate_id": "9d89e855651127f469127c61fef0d9849f54c734c0022e0257571e82c02ecc9f",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "61184943957575722c24df4c7f06b3405c5aa8668043692e0fff4021de1765ea"
+            },
+            "reviewed_at_utc": "2025-12-31T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2025-12-31T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-01-07T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.264737, vstoxx_delta_1obs=-0.027854865, move_log_return_5obs=0.0041962784, usd_broad_log_level=4.5211854, vix1y_volatility_5obs=0.025016023. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.647056, vstoxx_delta_1obs=0.15979646, move_log_return_5obs=0.025609502, usd_broad_log_level=4.6446333, vix1y_volatility_5obs=0.049044574. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7240924, vstoxx_delta_1obs=-0.041504113, move_log_return_5obs=-0.013891314, usd_broad_log_level=4.7681437, vix1y_volatility_5obs=0.012640303. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0985869, vstoxx_delta_1obs=-0.01921283, move_log_return_5obs=0.0080683167, usd_broad_log_level=4.7435915, vix1y_volatility_5obs=0.021657447. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.9311233, vstoxx_delta_1obs=-0.045060312, move_log_return_5obs=-0.0111837, usd_broad_log_level=4.5254968, vix1y_volatility_5obs=0.014550685. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.6
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20251230_d60",
+            "reference": {
+              "available_at_utc": "2025-12-31T01:00:00+00:00",
+              "cutoff_utc": "2025-12-31T00:00:00+00:00",
+              "estimate_id": "b58fc491f47e74f26bed056b6ad9b7ea3f923618208b56b3d0c45f46890bc10b",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "1cb0cc8188ce747f337c77b29517b009c99a990d2c6a227717aa7587774f2999"
+            },
+            "reviewed_at_utc": "2025-12-31T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    },
+    {
+      "id": "ref_20251230_d85",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2025-12-31T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-01-07T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7539045, vstoxx_delta_1obs=-0.032388335, usd_broad_log_level=4.7716588, usd_broad_delta_20obs=-0.10793844, vix_return_geom_20obs_pct=-0.039903569. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0240938, vstoxx_delta_1obs=-0.024233825, usd_broad_log_level=4.5303092, usd_broad_delta_20obs=-0.19922249, vix_return_geom_20obs_pct=-0.015653163. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6162519, vstoxx_delta_1obs=0.13651553, usd_broad_log_level=4.6066641, usd_broad_delta_20obs=1.025254, vix_return_geom_20obs_pct=0.35517643. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.13048, vstoxx_delta_1obs=-0.020661279, usd_broad_log_level=4.7365866, usd_broad_delta_20obs=0.29623693, vix_return_geom_20obs_pct=0.042446243. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.85
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20251230_d85",
+            "reference": {
+              "available_at_utc": "2025-12-31T01:00:00+00:00",
+              "cutoff_utc": "2025-12-31T00:00:00+00:00",
+              "estimate_id": "9d89e855651127f469127c61fef0d9849f54c734c0022e0257571e82c02ecc9f",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "61184943957575722c24df4c7f06b3405c5aa8668043692e0fff4021de1765ea"
+            },
+            "reviewed_at_utc": "2025-12-31T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2025-12-31T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-01-07T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.264737, vstoxx_delta_1obs=-0.027854865, move_log_return_5obs=0.0041962784, usd_broad_log_level=4.5211854, vix1y_volatility_5obs=0.025016023. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.647056, vstoxx_delta_1obs=0.15979646, move_log_return_5obs=0.025609502, usd_broad_log_level=4.6446333, vix1y_volatility_5obs=0.049044574. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7240924, vstoxx_delta_1obs=-0.041504113, move_log_return_5obs=-0.013891314, usd_broad_log_level=4.7681437, vix1y_volatility_5obs=0.012640303. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0985869, vstoxx_delta_1obs=-0.01921283, move_log_return_5obs=0.0080683167, usd_broad_log_level=4.7435915, vix1y_volatility_5obs=0.021657447. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.9311233, vstoxx_delta_1obs=-0.045060312, move_log_return_5obs=-0.0111837, usd_broad_log_level=4.5254968, vix1y_volatility_5obs=0.014550685. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.85
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20251230_d85",
+            "reference": {
+              "available_at_utc": "2025-12-31T01:00:00+00:00",
+              "cutoff_utc": "2025-12-31T00:00:00+00:00",
+              "estimate_id": "b58fc491f47e74f26bed056b6ad9b7ea3f923618208b56b3d0c45f46890bc10b",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "1cb0cc8188ce747f337c77b29517b009c99a990d2c6a227717aa7587774f2999"
+            },
+            "reviewed_at_utc": "2025-12-31T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    },
+    {
+      "id": "ref_20260331_d60",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2026-04-01T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-04-08T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7600959, vstoxx_delta_1obs=-0.031887951, usd_broad_log_level=4.7719267, usd_broad_delta_20obs=-0.14791266, vix_return_geom_20obs_pct=-0.033036904. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1370021, vstoxx_delta_1obs=-0.0050196684, usd_broad_log_level=4.7358502, usd_broad_delta_20obs=0.38082641, vix_return_geom_20obs_pct=0.032061753. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0245953, vstoxx_delta_1obs=-0.024665434, usd_broad_log_level=4.5302254, usd_broad_delta_20obs=-0.19956057, vix_return_geom_20obs_pct=-0.015720909. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.5931352, vstoxx_delta_1obs=0.12650831, usd_broad_log_level=4.6148618, usd_broad_delta_20obs=0.93181855, vix_return_geom_20obs_pct=0.36638527. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.6
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20260331_d60",
+            "reference": {
+              "available_at_utc": "2026-04-01T01:00:00+00:00",
+              "cutoff_utc": "2026-04-01T00:00:00+00:00",
+              "estimate_id": "824db2cdf661da63730560cf1cc168a5703cecc7a7aef8f34fc573ba1bb87764",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "f84d375ab1e49ec02f970cee7e47123a10a68272ffcaa039b4071c8b09716526"
+            },
+            "reviewed_at_utc": "2026-04-01T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2026-04-01T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-04-08T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1024605, vstoxx_delta_1obs=-0.0026163696, move_log_return_5obs=0.010574212, usd_broad_log_level=4.7444022, vix1y_volatility_5obs=0.021718631. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.8969785, vstoxx_delta_1obs=-0.030720562, move_log_return_5obs=0.0005061218, usd_broad_log_level=4.5398174, vix1y_volatility_5obs=0.017634309. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.2402154, vstoxx_delta_1obs=-0.041533512, move_log_return_5obs=-0.0073285517, usd_broad_log_level=4.5107304, vix1y_volatility_5obs=0.020844745. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6361783, vstoxx_delta_1obs=0.13891529, move_log_return_5obs=0.02479132, usd_broad_log_level=4.6340057, vix1y_volatility_5obs=0.048157158. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7272209, vstoxx_delta_1obs=-0.043137345, move_log_return_5obs=-0.014154026, usd_broad_log_level=4.7686547, vix1y_volatility_5obs=0.012673939. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.6
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20260331_d60",
+            "reference": {
+              "available_at_utc": "2026-04-01T01:00:00+00:00",
+              "cutoff_utc": "2026-04-01T00:00:00+00:00",
+              "estimate_id": "126bba7dffc827f518808c58744f3d4d82ee5260aacfb695eeaac22143885761",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "33b94a97e5eef287a46af2176165e6c467dfd52b76dffd95aee9859a79e158e0"
+            },
+            "reviewed_at_utc": "2026-04-01T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    },
+    {
+      "id": "ref_20260331_d85",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2026-04-01T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-04-08T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7600959, vstoxx_delta_1obs=-0.031887951, usd_broad_log_level=4.7719267, usd_broad_delta_20obs=-0.14791266, vix_return_geom_20obs_pct=-0.033036904. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1370021, vstoxx_delta_1obs=-0.0050196684, usd_broad_log_level=4.7358502, usd_broad_delta_20obs=0.38082641, vix_return_geom_20obs_pct=0.032061753. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0245953, vstoxx_delta_1obs=-0.024665434, usd_broad_log_level=4.5302254, usd_broad_delta_20obs=-0.19956057, vix_return_geom_20obs_pct=-0.015720909. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.5931352, vstoxx_delta_1obs=0.12650831, usd_broad_log_level=4.6148618, usd_broad_delta_20obs=0.93181855, vix_return_geom_20obs_pct=0.36638527. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.85
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20260331_d85",
+            "reference": {
+              "available_at_utc": "2026-04-01T01:00:00+00:00",
+              "cutoff_utc": "2026-04-01T00:00:00+00:00",
+              "estimate_id": "824db2cdf661da63730560cf1cc168a5703cecc7a7aef8f34fc573ba1bb87764",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "f84d375ab1e49ec02f970cee7e47123a10a68272ffcaa039b4071c8b09716526"
+            },
+            "reviewed_at_utc": "2026-04-01T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2026-04-01T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-04-08T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1024605, vstoxx_delta_1obs=-0.0026163696, move_log_return_5obs=0.010574212, usd_broad_log_level=4.7444022, vix1y_volatility_5obs=0.021718631. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.8969785, vstoxx_delta_1obs=-0.030720562, move_log_return_5obs=0.0005061218, usd_broad_log_level=4.5398174, vix1y_volatility_5obs=0.017634309. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.2402154, vstoxx_delta_1obs=-0.041533512, move_log_return_5obs=-0.0073285517, usd_broad_log_level=4.5107304, vix1y_volatility_5obs=0.020844745. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6361783, vstoxx_delta_1obs=0.13891529, move_log_return_5obs=0.02479132, usd_broad_log_level=4.6340057, vix1y_volatility_5obs=0.048157158. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7272209, vstoxx_delta_1obs=-0.043137345, move_log_return_5obs=-0.014154026, usd_broad_log_level=4.7686547, vix1y_volatility_5obs=0.012673939. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.85
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20260331_d85",
+            "reference": {
+              "available_at_utc": "2026-04-01T01:00:00+00:00",
+              "cutoff_utc": "2026-04-01T00:00:00+00:00",
+              "estimate_id": "126bba7dffc827f518808c58744f3d4d82ee5260aacfb695eeaac22143885761",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "33b94a97e5eef287a46af2176165e6c467dfd52b76dffd95aee9859a79e158e0"
+            },
+            "reviewed_at_utc": "2026-04-01T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    },
+    {
+      "id": "ref_20260630_d60",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2026-07-01T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-07-08T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.758185, vstoxx_delta_1obs=-0.03146637, usd_broad_log_level=4.7715445, usd_broad_delta_20obs=-0.10193547, vix_return_geom_20obs_pct=-0.03185718. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1375397, vstoxx_delta_1obs=-0.02003924, usd_broad_log_level=4.7393053, usd_broad_delta_20obs=0.27999138, vix_return_geom_20obs_pct=0.037589528. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0240901, vstoxx_delta_1obs=-0.024337268, usd_broad_log_level=4.5303052, usd_broad_delta_20obs=-0.19914418, vix_return_geom_20obs_pct=-0.015722925. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6152754, vstoxx_delta_1obs=0.13667691, usd_broad_log_level=4.6067071, usd_broad_delta_20obs=1.0203751, vix_return_geom_20obs_pct=0.35565841. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.6
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20260630_d60",
+            "reference": {
+              "available_at_utc": "2026-07-01T01:00:00+00:00",
+              "cutoff_utc": "2026-07-01T00:00:00+00:00",
+              "estimate_id": "825a4d4623eec54e29706309fb8a4aa1526ebbcc1bd63768b54622415a9ef76f",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "28f61af58d5731dc725eef45a2cf6f9e5e48e68d59a35343d0b643bea2a18b13"
+            },
+            "reviewed_at_utc": "2026-07-01T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2026-07-01T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-07-08T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6471202, vstoxx_delta_1obs=0.15454677, move_log_return_5obs=0.025434668, usd_broad_log_level=4.6440505, vix1y_volatility_5obs=0.049057621. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.9310279, vstoxx_delta_1obs=-0.045075436, move_log_return_5obs=-0.011179927, usd_broad_log_level=4.5255138, vix1y_volatility_5obs=0.014548906. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.2646389, vstoxx_delta_1obs=-0.028006897, move_log_return_5obs=0.0041690777, usd_broad_log_level=4.5211733, vix1y_volatility_5obs=0.025008071. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7257767, vstoxx_delta_1obs=-0.042344382, move_log_return_5obs=-0.014217344, usd_broad_log_level=4.7685619, vix1y_volatility_5obs=0.012714344. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1010757, vstoxx_delta_1obs=-0.015211045, move_log_return_5obs=0.0087619275, usd_broad_log_level=4.7460316, vix1y_volatility_5obs=0.021399244. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.6
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20260630_d60",
+            "reference": {
+              "available_at_utc": "2026-07-01T01:00:00+00:00",
+              "cutoff_utc": "2026-07-01T00:00:00+00:00",
+              "estimate_id": "ce9ea41247ae8b7830405cc8829d3feff3b4f80495794c23c706fb11780e9b73",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "dcc5446bdfabf1528526dd8ee8176a54587aa968344f21e41e04c664c3808a98"
+            },
+            "reviewed_at_utc": "2026-07-01T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    },
+    {
+      "id": "ref_20260630_d85",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2026-07-01T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-07-08T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.758185, vstoxx_delta_1obs=-0.03146637, usd_broad_log_level=4.7715445, usd_broad_delta_20obs=-0.10193547, vix_return_geom_20obs_pct=-0.03185718. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1375397, vstoxx_delta_1obs=-0.02003924, usd_broad_log_level=4.7393053, usd_broad_delta_20obs=0.27999138, vix_return_geom_20obs_pct=0.037589528. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0240901, vstoxx_delta_1obs=-0.024337268, usd_broad_log_level=4.5303052, usd_broad_delta_20obs=-0.19914418, vix_return_geom_20obs_pct=-0.015722925. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6152754, vstoxx_delta_1obs=0.13667691, usd_broad_log_level=4.6067071, usd_broad_delta_20obs=1.0203751, vix_return_geom_20obs_pct=0.35565841. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.85
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20260630_d85",
+            "reference": {
+              "available_at_utc": "2026-07-01T01:00:00+00:00",
+              "cutoff_utc": "2026-07-01T00:00:00+00:00",
+              "estimate_id": "825a4d4623eec54e29706309fb8a4aa1526ebbcc1bd63768b54622415a9ef76f",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "28f61af58d5731dc725eef45a2cf6f9e5e48e68d59a35343d0b643bea2a18b13"
+            },
+            "reviewed_at_utc": "2026-07-01T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2026-07-01T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-07-08T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6471202, vstoxx_delta_1obs=0.15454677, move_log_return_5obs=0.025434668, usd_broad_log_level=4.6440505, vix1y_volatility_5obs=0.049057621. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.9310279, vstoxx_delta_1obs=-0.045075436, move_log_return_5obs=-0.011179927, usd_broad_log_level=4.5255138, vix1y_volatility_5obs=0.014548906. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.2646389, vstoxx_delta_1obs=-0.028006897, move_log_return_5obs=0.0041690777, usd_broad_log_level=4.5211733, vix1y_volatility_5obs=0.025008071. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7257767, vstoxx_delta_1obs=-0.042344382, move_log_return_5obs=-0.014217344, usd_broad_log_level=4.7685619, vix1y_volatility_5obs=0.012714344. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1010757, vstoxx_delta_1obs=-0.015211045, move_log_return_5obs=0.0087619275, usd_broad_log_level=4.7460316, vix1y_volatility_5obs=0.021399244. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.85
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20260630_d85",
+            "reference": {
+              "available_at_utc": "2026-07-01T01:00:00+00:00",
+              "cutoff_utc": "2026-07-01T00:00:00+00:00",
+              "estimate_id": "ce9ea41247ae8b7830405cc8829d3feff3b4f80495794c23c706fb11780e9b73",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "dcc5446bdfabf1528526dd8ee8176a54587aa968344f21e41e04c664c3808a98"
+            },
+            "reviewed_at_utc": "2026-07-01T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    },
+    {
+      "id": "ref_20260929_d60",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2026-09-30T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-10-07T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7616043, vstoxx_delta_1obs=-0.029607895, usd_broad_log_level=4.772151, usd_broad_delta_20obs=-0.11206015, vix_return_geom_20obs_pct=-0.031743603. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6152913, vstoxx_delta_1obs=0.13695098, usd_broad_log_level=4.6067224, usd_broad_delta_20obs=1.0205075, vix_return_geom_20obs_pct=0.35565621. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0240915, vstoxx_delta_1obs=-0.024332316, usd_broad_log_level=4.5303052, usd_broad_delta_20obs=-0.19915169, vix_return_geom_20obs_pct=-0.015718333. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1370007, vstoxx_delta_1obs=-0.020534971, usd_broad_log_level=4.7391936, usd_broad_delta_20obs=0.28057571, vix_return_geom_20obs_pct=0.037451314. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.6
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20260929_d60",
+            "reference": {
+              "available_at_utc": "2026-09-30T01:00:00+00:00",
+              "cutoff_utc": "2026-09-30T00:00:00+00:00",
+              "estimate_id": "0396e65496202882e42e1388e44f48a078d2e1ed8f125f0f316f4273d2933961",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "49807993865a2a54dacabf6bd649bd4b8ede1e5fe856e70cfdc8316196489bac"
+            },
+            "reviewed_at_utc": "2026-09-30T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2026-09-30T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-10-07T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6358306, vstoxx_delta_1obs=0.13948975, move_log_return_5obs=0.024822081, usd_broad_log_level=4.6340857, vix1y_volatility_5obs=0.048126264. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.8969676, vstoxx_delta_1obs=-0.030714663, move_log_return_5obs=0.00050656621, usd_broad_log_level=4.5398188, vix1y_volatility_5obs=0.017634071. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.2402071, vstoxx_delta_1obs=-0.041533239, move_log_return_5obs=-0.0073290657, usd_broad_log_level=4.5107301, vix1y_volatility_5obs=0.020844964. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7351412, vstoxx_delta_1obs=-0.039578946, move_log_return_5obs=-0.011741619, usd_broad_log_level=4.7697641, vix1y_volatility_5obs=0.012704639. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1033639, vstoxx_delta_1obs=-0.014174227, move_log_return_5obs=0.0085828517, usd_broad_log_level=4.7453099, vix1y_volatility_5obs=0.021481734. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.6
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20260929_d60",
+            "reference": {
+              "available_at_utc": "2026-09-30T01:00:00+00:00",
+              "cutoff_utc": "2026-09-30T00:00:00+00:00",
+              "estimate_id": "1a88992329ee33b957d892900155e72d15d0940097471b7673418a731280aede",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "bcf38285416ffad11b73f0b5005d3c245a64a60b25831c2b41c3417113c463ab"
+            },
+            "reviewed_at_utc": "2026-09-30T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    },
+    {
+      "id": "ref_20260929_d85",
+      "policy": {
+        "epochs": [
+          {
+            "approved_at_utc": "2026-09-30T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-10-07T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7616043, vstoxx_delta_1obs=-0.029607895, usd_broad_log_level=4.772151, usd_broad_delta_20obs=-0.11206015, vix_return_geom_20obs_pct=-0.031743603. VSTOXX log-level mean rank 1 of 4.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6152913, vstoxx_delta_1obs=0.13695098, usd_broad_log_level=4.6067224, usd_broad_delta_20obs=1.0205075, vix_return_geom_20obs_pct=0.35565621. VSTOXX log-level mean rank 4 of 4.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.0240915, vstoxx_delta_1obs=-0.024332316, usd_broad_log_level=4.5303052, usd_broad_delta_20obs=-0.19915169, vix_return_geom_20obs_pct=-0.015718333. VSTOXX log-level mean rank 2 of 4.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1370007, vstoxx_delta_1obs=-0.020534971, usd_broad_log_level=4.7391936, usd_broad_delta_20obs=0.28057571, vix_return_geom_20obs_pct=0.037451314. VSTOXX log-level mean rank 3 of 4.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              }
+            ],
+            "k": 4,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.85
+            },
+            "namespace": "k4",
+            "policy_id": "simulation_ref_20260929_d85",
+            "reference": {
+              "available_at_utc": "2026-09-30T01:00:00+00:00",
+              "cutoff_utc": "2026-09-30T00:00:00+00:00",
+              "estimate_id": "0396e65496202882e42e1388e44f48a078d2e1ed8f125f0f316f4273d2933961",
+              "feature_tuple_sha256": "737d95dfe952cff0a65955f85754663227e5e120952485cb9f06b1deda7665a0",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "usd_broad_log_level",
+                "usd_broad_delta_20obs",
+                "vix_return_geom_20obs_pct"
+              ],
+              "manifest_sha256": "49807993865a2a54dacabf6bd649bd4b8ede1e5fe856e70cfdc8316196489bac"
+            },
+            "reviewed_at_utc": "2026-09-30T02:00:00+00:00"
+          },
+          {
+            "approved_at_utc": "2026-09-30T03:00:00+00:00",
+            "effective_cutoff_utc": "2026-10-07T00:00:00+00:00",
+            "identities": [
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.6358306, vstoxx_delta_1obs=0.13948975, move_log_return_5obs=0.024822081, usd_broad_log_level=4.6340857, vix1y_volatility_5obs=0.048126264. VSTOXX log-level mean rank 5 of 5.",
+                "label": "Highest VSTOXX",
+                "stable_id": "vstoxx_rank_5"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.8969676, vstoxx_delta_1obs=-0.030714663, move_log_return_5obs=0.00050656621, usd_broad_log_level=4.5398188, vix1y_volatility_5obs=0.017634071. VSTOXX log-level mean rank 2 of 5.",
+                "label": "Lower VSTOXX",
+                "stable_id": "vstoxx_rank_2"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.2402071, vstoxx_delta_1obs=-0.041533239, move_log_return_5obs=-0.0073290657, usd_broad_log_level=4.5107301, vix1y_volatility_5obs=0.020844964. VSTOXX log-level mean rank 4 of 5.",
+                "label": "Higher VSTOXX",
+                "stable_id": "vstoxx_rank_4"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=2.7351412, vstoxx_delta_1obs=-0.039578946, move_log_return_5obs=-0.011741619, usd_broad_log_level=4.7697641, vix1y_volatility_5obs=0.012704639. VSTOXX log-level mean rank 1 of 5.",
+                "label": "Lowest VSTOXX",
+                "stable_id": "vstoxx_rank_1"
+              },
+              {
+                "feature_profile": "Native means vstoxx_log_level=3.1033639, vstoxx_delta_1obs=-0.014174227, move_log_return_5obs=0.0085828517, usd_broad_log_level=4.7453099, vix1y_volatility_5obs=0.021481734. VSTOXX log-level mean rank 3 of 5.",
+                "label": "Middle VSTOXX",
+                "stable_id": "vstoxx_rank_3"
+              }
+            ],
+            "k": 5,
+            "matching_thresholds": {
+              "ambiguity_margin": 0.05,
+              "distance": 0.85
+            },
+            "namespace": "k5",
+            "policy_id": "simulation_ref_20260929_d85",
+            "reference": {
+              "available_at_utc": "2026-09-30T01:00:00+00:00",
+              "cutoff_utc": "2026-09-30T00:00:00+00:00",
+              "estimate_id": "1a88992329ee33b957d892900155e72d15d0940097471b7673418a731280aede",
+              "feature_tuple_sha256": "0897399ce7276b728362a7ecbba86200b875b4019333a3c5128b9cbf877dc134",
+              "features": [
+                "vstoxx_log_level",
+                "vstoxx_delta_1obs",
+                "move_log_return_5obs",
+                "usd_broad_log_level",
+                "vix1y_volatility_5obs"
+              ],
+              "manifest_sha256": "bcf38285416ffad11b73f0b5005d3c245a64a60b25831c2b41c3417113c463ab"
+            },
+            "reviewed_at_utc": "2026-09-30T02:00:00+00:00"
+          }
+        ],
+        "schema_version": "regime-identity-policy.v1"
+      }
+    }
+  ],
+  "diagnostics": [],
+  "estimates": [
+    {
+      "estimate_id": "63ff9ab34df3d6c41fbc0ce73b3c4a6f29ff81c9efcebdf32e7a6e5fc688f029",
+      "k": 4,
+      "manifest_sha256": "37d28e09a417fe2803194a8000e909d7440178f5548dca66e451f13433c42c30",
+      "week": "2013-11-26"
+    },
+    {
+      "estimate_id": "1b2ef7589e1a7a7e2cb81ab8edca1a5f69c67546e398e02367c4cc2d475c117f",
+      "k": 5,
+      "manifest_sha256": "a6798a5ad5177fc3f9eb614251d02e130496727bac9630741c9fd412557db2f1",
+      "week": "2013-11-26"
+    },
+    {
+      "estimate_id": "55b19a86be9bf161b093104e7c7cfef5e68a33ce8cdab23385b1f8aa367b72a7",
+      "k": 4,
+      "manifest_sha256": "2b9523e55622d7d39a5707441202b3c2d3c3ae85e327190c3cd7a7ece1f1d0d5",
+      "week": "2023-11-28"
+    },
+    {
+      "estimate_id": "5564d38c16e1e845770f0aa4ec509d8a6a8c0fb944c3128cfa964965706a913f",
+      "k": 5,
+      "manifest_sha256": "916cbf1c9fbc9026d0a595adf85b351b4b4c38e2f7728e1ef52579b9c8a10c70",
+      "week": "2023-11-28"
+    },
+    {
+      "estimate_id": "e22e2f7ec8a1ee779c7a2092a50df4a88e08ae9532752e4569212958036d9560",
+      "k": 4,
+      "manifest_sha256": "cc5103626a6c8b0b72447db62187856e0fff67dd684b31b0c651612ddc967d15",
+      "week": "2024-01-02"
+    },
+    {
+      "estimate_id": "4f7ea68543636176b5f63f454a4d36cf5f414c1a46dceb46ddad2f3656309b02",
+      "k": 5,
+      "manifest_sha256": "b1cc1b32f2a495584caf618d5a670f05a2cf8b1bbfa1bd081be45674768c5a84",
+      "week": "2024-01-02"
+    },
+    {
+      "estimate_id": "d1e3dd6dad620c97b9fb45452a74f426b102c97162102806185c268e18551a19",
+      "k": 4,
+      "manifest_sha256": "0f136141e3e592a4591516df38f31a07cf8e24d8ed19bfc0b6b9aa1ee21de3ed",
+      "week": "2024-01-09"
+    },
+    {
+      "estimate_id": "232a66a621faaca9678b80757c4f0995629c5295f69ce4aedf93fde9feefe428",
+      "k": 5,
+      "manifest_sha256": "2d04d268dac798a78dc4d5662ea6966114764a06cae97d1131d1e9ef33fcd828",
+      "week": "2024-01-09"
+    },
+    {
+      "estimate_id": "052fcf48a9c69f8a62056ef5eb81df3b93d3d2457b903bc50846f1c10eee9255",
+      "k": 4,
+      "manifest_sha256": "19b1c46d7ae7456789a2bb27d769784e2b244343aa7ed4966cfbdd842fa1f807",
+      "week": "2024-01-16"
+    },
+    {
+      "estimate_id": "d887d39d41c649d342647d529f41057967de98f35c4a3d887bdedcef2cd65b4a",
+      "k": 5,
+      "manifest_sha256": "e018905e030a7502cfd072512dc1e86ad0b1c90922260532ff0b6995e5289faa",
+      "week": "2024-01-16"
+    },
+    {
+      "estimate_id": "caa45094452d9d531e8b96fdf1243963f23f54432e64d96337fef4e4beef157e",
+      "k": 4,
+      "manifest_sha256": "6671e4e8e95ef848b121c5d3fcae5ca90babbf578fc2c5d9775827f386ed5756",
+      "week": "2024-01-23"
+    },
+    {
+      "estimate_id": "d2c1b689d7d0ef70e747cefad2f8120be695ff53b85fea4a0e7191c7c33a68ee",
+      "k": 5,
+      "manifest_sha256": "d0904ae07b68f48d395709f897508645ae6226b50c789fdf8832697eb5a124b9",
+      "week": "2024-01-23"
+    },
+    {
+      "estimate_id": "675bf9c14d602f22ae2c5f86a7abf82fe57f9b8eff372798154cf38c5205a6c3",
+      "k": 4,
+      "manifest_sha256": "ffaea7840b0d0ff7b507e67a96680f987c59221b26db47565b6ba82fa50851d8",
+      "week": "2024-01-30"
+    },
+    {
+      "estimate_id": "64837beb5b0ed02dfe140afc29ed315b8172a21ff26c4b8ca439797f0278d9a6",
+      "k": 5,
+      "manifest_sha256": "e235c6db2b1f0261fa088675c9f9e22bcc8fbc2c9e9d391ee1ca504a4f2c77fc",
+      "week": "2024-01-30"
+    },
+    {
+      "estimate_id": "ed1bd7eceedf7a2a27ded1dccb2f18b86b2c8c255442b053fbe7521eaeb7790a",
+      "k": 4,
+      "manifest_sha256": "3800d9d346e514a39d17381230101eb52ce4d65bae49e701bad83aa840099132",
+      "week": "2024-02-06"
+    },
+    {
+      "estimate_id": "248959b921ebf3efecfa11c75bf57e86b1689a9300f5b70f0bc32e6c3ed0390d",
+      "k": 5,
+      "manifest_sha256": "c9b1e78120c4a4e921689c5835be506639872453874343fb32847a6bdf813720",
+      "week": "2024-02-06"
+    },
+    {
+      "estimate_id": "614dcc509d46f1fc2058b2ed6587429a947fb31caca249eb10e6ff7bb7cc5509",
+      "k": 4,
+      "manifest_sha256": "03d3e9371256ffb57ede2e54cdf965ad172ddb5084d0e8c41b98c5a099a1b517",
+      "week": "2024-02-13"
+    },
+    {
+      "estimate_id": "a8615214c895f985dc914ec1ec7cd6fcea5c3815eac67ec74b1c7ac6f3148248",
+      "k": 5,
+      "manifest_sha256": "78899ccc58272420d1161a16543b377261e82952485f4a1b6a3b972a82e3e996",
+      "week": "2024-02-13"
+    },
+    {
+      "estimate_id": "5ab19c2d8b892495564521ee9e84ae9ca845a9173c21c393658047e708a89406",
+      "k": 4,
+      "manifest_sha256": "64d4cfd534ec3687922c2fb81736d1fda0ec76816b3b5139cb8bd3e2b4c6cb1f",
+      "week": "2024-02-20"
+    },
+    {
+      "estimate_id": "2162f3e5ae67bedabd2fa2ffe71b52648d1c4616962123c3948f0076acad74bf",
+      "k": 5,
+      "manifest_sha256": "f2c024ec893b91806edae2ed502f58e95d4f955236c43341c4bfaa7686c6df47",
+      "week": "2024-02-20"
+    },
+    {
+      "estimate_id": "d775ecc4d3f9150dccc372ce0a63894c35b04f5f8282f8fafd99e8bc9e55c34b",
+      "k": 4,
+      "manifest_sha256": "4af50d8487c8906ba8bace60532eea62afed2d6a5c1d6a48b42fdf34913b3cc9",
+      "week": "2024-02-27"
+    },
+    {
+      "estimate_id": "d1b009146a349f73305edb111a04d8a51d7bcdc40fd367c477ddf21ccfbe910c",
+      "k": 5,
+      "manifest_sha256": "2a763d945a82abcfc5510a054547e21ebfd14bfae9bb560bedaa3100a8cc49ab",
+      "week": "2024-02-27"
+    },
+    {
+      "estimate_id": "b447ccd84a75f8ae1392bfa1a5fd02759081b64850eebdc0a2657dd7b80be063",
+      "k": 4,
+      "manifest_sha256": "f8b7477c5b5d06295ce575c3bcb9cb349fadf7c5d746c2672acd69c28b46f280",
+      "week": "2024-03-05"
+    },
+    {
+      "estimate_id": "2ddb2527bca0d9ff1590ca41084dbdac269c6a311a19cf483a1234ff86f24fc8",
+      "k": 5,
+      "manifest_sha256": "53dbc8e8933253f86da8ca1a214195acb72b95fa883b10a5319872eefb0d1fca",
+      "week": "2024-03-05"
+    },
+    {
+      "estimate_id": "90d12e6530d58579ed3ef7b0aa4c9bb68f3656066d8be24cc887068a7568e11b",
+      "k": 4,
+      "manifest_sha256": "1e9b41f3c7a028e79b134aae103482d68f16ad7ebcb5b19f12207f25e024f7c9",
+      "week": "2024-03-12"
+    },
+    {
+      "estimate_id": "fcacc563392647341958eca0076d25944aefaa9fb8278638c111b99ae7878a16",
+      "k": 5,
+      "manifest_sha256": "bf05bf7a4b69e8dc0597cfc6344022b396fb82209ee7d280d7673747aab2b283",
+      "week": "2024-03-12"
+    },
+    {
+      "estimate_id": "64b0af44ad2f345d485ad2682cd2b54359f55c5c0aadfadabf6816e3b3b7cd48",
+      "k": 4,
+      "manifest_sha256": "db638486452a5dea4c55abaf76741a05bd1509a201cdb2f14f24e840e4fba2b1",
+      "week": "2024-03-19"
+    },
+    {
+      "estimate_id": "dd2d2ebc37c9dec36354fae8ce34778fbd1544f42167753302f192e9c8e76b50",
+      "k": 5,
+      "manifest_sha256": "36570196319d1d56fc5da8b4a31eef6df872d310a83bb64494553b4f96acb7ba",
+      "week": "2024-03-19"
+    },
+    {
+      "estimate_id": "078447486d313b1edff5ef1a4d4840953c7070954f9d6bcd3a90806dc816055d",
+      "k": 4,
+      "manifest_sha256": "33b1bf41439516a25a17cfd667519ee37a2ebf1b4cd268e9a7ba7331639e82aa",
+      "week": "2024-03-26"
+    },
+    {
+      "estimate_id": "8fef7e783fc847a2a521702254c425dafa78808982f70f6698f586f6b96a90bd",
+      "k": 5,
+      "manifest_sha256": "b56bed4f717d1121beb4d90d2477512b9cd4c33eb9df967940de24a2e4fdb085",
+      "week": "2024-03-26"
+    },
+    {
+      "estimate_id": "946b33f199c10ee84b3d11fce77ca1626847696bd90b526392e8868de42a5196",
+      "k": 4,
+      "manifest_sha256": "7d6403a4968d106588d34d6766b634e78005d57cfff3124db70db6721df80900",
+      "week": "2024-04-02"
+    },
+    {
+      "estimate_id": "93acacde33bf02efadb3a2a2ed13dad7c6e622092f7a211125cf222eff47ba66",
+      "k": 5,
+      "manifest_sha256": "111a31f076a7f4a706a7b85e5b9e52c9edb9d742fa6a3235158b01bd26235203",
+      "week": "2024-04-02"
+    },
+    {
+      "estimate_id": "cdda7c3cc67e4170c6d11e4a9a3e35916ecaa85e4b5962dda8003e88c5104b28",
+      "k": 4,
+      "manifest_sha256": "76a6e04684c30815e5a7ef3b70dac538473b00a62aa2bcc035b613f848fa86d5",
+      "week": "2024-04-09"
+    },
+    {
+      "estimate_id": "0580d30d8cd8ef8e590ef0b11bfc3713a636df5ae4e696d7174a8450b85f824e",
+      "k": 5,
+      "manifest_sha256": "48d51db4d7c03f4999def2e8d2ab6f96eeb8e3857bb772aaedcbfb9ff38f9111",
+      "week": "2024-04-09"
+    },
+    {
+      "estimate_id": "203ec2451f422b64ef383ad566755ecf7c635f9fe026b37588ac014dc9d5c41e",
+      "k": 4,
+      "manifest_sha256": "a3a58e3ee5f7523b167da86a5abcf9abb5d471e7e7f2ebaaf5d6bdc56d8cde93",
+      "week": "2024-04-16"
+    },
+    {
+      "estimate_id": "0defcf0a619cd07e9b9abbf972d0d6c6806445438be7b783f79384437a23804a",
+      "k": 5,
+      "manifest_sha256": "1ca32fffa3f12078b4f50dde9a321b1da8a53909f9d239b61814a9bbd0bff5ae",
+      "week": "2024-04-16"
+    },
+    {
+      "estimate_id": "76f385599af1086d880adc871e63010af735db9fa263f389decc862a2c6dd4aa",
+      "k": 4,
+      "manifest_sha256": "6168dbc207c5e366cdd938a3280aa803ffc65981d5e2143ddf150f57779b668c",
+      "week": "2024-04-23"
+    },
+    {
+      "estimate_id": "128563e5a2d0da89780c6ea5ddc49675323851592ed4b7687f7520d3f1d85d39",
+      "k": 5,
+      "manifest_sha256": "c84e09f08d93eca531a6f11088a64f178f78b14505376cf33dad88819d0eba71",
+      "week": "2024-04-23"
+    },
+    {
+      "estimate_id": "ad2b4e78ac3d555b9924645ccc9e411de0bb05e106565842ea806a704d67b2e6",
+      "k": 4,
+      "manifest_sha256": "1a0f3539c7fe836905cd60dfddedddc48f32478f01976140cdf42a47fd2f6be8",
+      "week": "2024-04-30"
+    },
+    {
+      "estimate_id": "9595b3db9989667479b9766817815cba659b45b72888a72093aa284cbe753cfd",
+      "k": 5,
+      "manifest_sha256": "1bf15b7242539565d599538c7aa4e33d7673722057e007a8bd827e0b49cbfe4b",
+      "week": "2024-04-30"
+    },
+    {
+      "estimate_id": "31413559b947fec6be23b4966546a00e80cb96ac99404fba588e0dbf7b8b4193",
+      "k": 4,
+      "manifest_sha256": "2800659b56818a922550bc447201c69dc77dd78a15ed5176f781126f03b81a9d",
+      "week": "2024-05-07"
+    },
+    {
+      "estimate_id": "499c998fc4784ab1a46ae5838d760b5a52c90a652e0e4ff03f3dbde36484d064",
+      "k": 5,
+      "manifest_sha256": "b8cbc91ff9149455586fe80174d0dafb0815f646a6ccb238b1f4148aa084c95e",
+      "week": "2024-05-07"
+    },
+    {
+      "estimate_id": "230699a763eef2c9891a16629b9bdfc96adb28570ac7cce81f533602c7f7165f",
+      "k": 4,
+      "manifest_sha256": "79de8d6fd6879ad77c821cac34d4586fc181cd3b417df392cb6cb70057322354",
+      "week": "2024-05-14"
+    },
+    {
+      "estimate_id": "d0c7f21783f7e08f9ca5c361f3a8f9188b72280bd8eedd646b619e708208ec99",
+      "k": 5,
+      "manifest_sha256": "baf04e840b81646b8752b11b2c764b7fbfb23b34bbbe2cca999892c723842e44",
+      "week": "2024-05-14"
+    },
+    {
+      "estimate_id": "9775a7c025751a55859fa98c1f796184d8ed71fe9a1712f0b14067daa8eb85c8",
+      "k": 4,
+      "manifest_sha256": "299b75d2a345acd33dfb3df17747ef5e06b3fc6f064300b11fb7999909c8ff78",
+      "week": "2024-05-21"
+    },
+    {
+      "estimate_id": "e18fc13146d4aa5a8f237bae9925715ea9e5eb275a186144918f92aa8b54800e",
+      "k": 5,
+      "manifest_sha256": "e9171b6269acf4e76c739afb59afa6b294d7ebab6446b72b4e69e4468d6447c8",
+      "week": "2024-05-21"
+    },
+    {
+      "estimate_id": "eaae11453ae1b3f77ddfeb5dcc9a4f83892ef27c4e245f96e82d0cd456e805b9",
+      "k": 4,
+      "manifest_sha256": "ab599f3598b4b8bc6d0182a44fc2c14cd362e78f9941fbb04a1caad44813d7f7",
+      "week": "2024-05-28"
+    },
+    {
+      "estimate_id": "20f78d5e9008de64e2142f062f36400baa0113f5568d031c03d5554d61221932",
+      "k": 5,
+      "manifest_sha256": "b9edefcb7230654cfe5789eef96e683c76875ce9e983a612ffcd0df730361bbf",
+      "week": "2024-05-28"
+    },
+    {
+      "estimate_id": "5d71b8072ef5755549eac269023aba3ae935655c402cc06cdfe96cc2b4e93273",
+      "k": 4,
+      "manifest_sha256": "3ece9e57ed357154b9cf34845e51c0080493a566e83c2c3149e83b72faef4b95",
+      "week": "2024-06-04"
+    },
+    {
+      "estimate_id": "671ecdfdba513d1dfba1a13c7b243b1b9fd48d7214c9deec6388388a3d051845",
+      "k": 5,
+      "manifest_sha256": "e7ab733018c1a885c243e89a13e77cb9e9c81df9e25fa9866edd0b25c78d27d2",
+      "week": "2024-06-04"
+    },
+    {
+      "estimate_id": "d684f42b4b50099786c8f22c3e891c95215b6e73e72336f089256772cf66aa4e",
+      "k": 4,
+      "manifest_sha256": "91f6d8c514a9fb7e015cec19ec6c1ae7aba35384c5bca574488a727d0a645e56",
+      "week": "2024-06-11"
+    },
+    {
+      "estimate_id": "2f85122eb241c2780821ee37b98ac1bd875ab35a2bdd2a27a36a27a7e0aec2fd",
+      "k": 5,
+      "manifest_sha256": "29e7e58a467e9da9296eda058704a786567568ed526cd6728d34be657a12e914",
+      "week": "2024-06-11"
+    },
+    {
+      "estimate_id": "9c31e32868111c78752df4e011ca94d4055c7227aabcb9fa87a89b74d0b56382",
+      "k": 4,
+      "manifest_sha256": "ebb73b33813af22836ad516adf5a81723c5742c23bd2c9f9dd1b5aa966834718",
+      "week": "2024-06-18"
+    },
+    {
+      "estimate_id": "417adbcd4facc56a0a4329725386460e0815c741948a08b963254de1ddeb8165",
+      "k": 5,
+      "manifest_sha256": "e028b41c4576c1aaa3dbff43e25f4a2a2e57ef9bd3d5a2dc829249d87419173a",
+      "week": "2024-06-18"
+    },
+    {
+      "estimate_id": "edad5870fd49744e3be385e564842b57a864af1f82a495c8b9395a57d7b101cf",
+      "k": 4,
+      "manifest_sha256": "9b405517c37bf3bd07e55b3452070d5e97b67e605eb4739604329fb762153012",
+      "week": "2024-06-25"
+    },
+    {
+      "estimate_id": "844cf42bdadafbbd051aa01de94b999d04ffbf45dd3e5442d719821230679a81",
+      "k": 5,
+      "manifest_sha256": "46cebe1dcede40ad23d75eae5e9f64cdf03c139523d26d00f0281cb226440379",
+      "week": "2024-06-25"
+    },
+    {
+      "estimate_id": "80017cf6b874ab176336056c90fbbba4d4fffeb5286b48a13c7eece18ed2bc65",
+      "k": 4,
+      "manifest_sha256": "759ce1d46e167479eaae03cef6a010146236473b6e3d38cc38cdd5155d5bcd36",
+      "week": "2024-07-02"
+    },
+    {
+      "estimate_id": "e4f8018f4228f1aa64659d5b7cb054aea7a03b6437787361d5969f0789086c3a",
+      "k": 5,
+      "manifest_sha256": "d258e94df6bed6b688f9f0feb4045d543b7a066d80adc9b64de65e1912a42016",
+      "week": "2024-07-02"
+    },
+    {
+      "estimate_id": "77ece70343db5845fc3214c4c81266ac6ef9e9f6ffc5e6a1e7c22d86dfe1262c",
+      "k": 4,
+      "manifest_sha256": "787cc6d447d7f99920344544c8784cb1b83ceb11caecc3b035870fd6df7c31ca",
+      "week": "2024-07-09"
+    },
+    {
+      "estimate_id": "91ae1b255365e7a1ac04ebd76e278bbf52bf3215e62c281c962cf2c705f85ed1",
+      "k": 5,
+      "manifest_sha256": "d75bd578df69b60e4f1d12c1137dd2b63bbe6eb1910e34adc5841f0d33122755",
+      "week": "2024-07-09"
+    },
+    {
+      "estimate_id": "f14ac34f4c9e6a879aed294a1ff7a9aced8bf9558646b39716094ea3ba5e0e46",
+      "k": 4,
+      "manifest_sha256": "d446f73beefc4a5f2c693726c2d303542a77861d85b806d3e3f68ea1b2f445b5",
+      "week": "2024-07-16"
+    },
+    {
+      "estimate_id": "dfc61f5958d0f2e178a2f2a0425e4841d06e3ee4d259a349a7182b27a54fbc8e",
+      "k": 5,
+      "manifest_sha256": "2b62f8dca2e572f146522729f985c4d913735a5b347a9f789bc4819ee2a74184",
+      "week": "2024-07-16"
+    },
+    {
+      "estimate_id": "66c587c754b5591eed98a4fed82b68bd6ee7af9f0198a1b5c75f15a5838398c4",
+      "k": 4,
+      "manifest_sha256": "a8036e34ba848ae3f2ba05fd8653551a785167f69bb5065cfc727cead6dbe38c",
+      "week": "2024-07-23"
+    },
+    {
+      "estimate_id": "3a4ef267285720692bf2094562701b8cab802bf8764fff0126f63d38d0126e9f",
+      "k": 5,
+      "manifest_sha256": "49dbe29d85c67ac86d1fbe3719ebbd03de88d183ac8054f4e903dd4ef0ba5fe8",
+      "week": "2024-07-23"
+    },
+    {
+      "estimate_id": "1d7394529522458c491f7deab50e711048d58cc0f62b15a6bfc353f44840ae8a",
+      "k": 4,
+      "manifest_sha256": "b449ec531f4a3cbe5138fde6177b2691d8397bbb2626c2bac90ad5c5913bf2c9",
+      "week": "2024-07-30"
+    },
+    {
+      "estimate_id": "042dca5f63eccede8c9b59baec374029a334c4bff98a60c1eb5747026b02a602",
+      "k": 5,
+      "manifest_sha256": "cd0edef9598460e90685e22d547d69664c33c37113985067b86dac1b1b525fec",
+      "week": "2024-07-30"
+    },
+    {
+      "estimate_id": "dca7603fd9b81e79cc28431304d5a848764fa52929405849360893ca0b63c66f",
+      "k": 4,
+      "manifest_sha256": "0e1b2d82cd29be23441400527727775e55f00c9df39a9e864943faa74c348797",
+      "week": "2024-08-06"
+    },
+    {
+      "estimate_id": "885946e54503d83c65f83e973f8e93603ad55d7f99e17da120332247396c493f",
+      "k": 5,
+      "manifest_sha256": "bd0893ead110c8ff28857da52100c04fb7585542d19bd50168510667e3bd2ccd",
+      "week": "2024-08-06"
+    },
+    {
+      "estimate_id": "b212cc3190205e24afd4b0f16e3e6caac63b048882add6c6a64987d85e330cc6",
+      "k": 4,
+      "manifest_sha256": "8d70bb59ec8bdc3320919f6363a627931b4264ddd2930c69d146f9d7aa49c994",
+      "week": "2024-08-13"
+    },
+    {
+      "estimate_id": "7dec69692a22c810a053fbb8e31e81573f66a1bd0628a8a6726f4c993a25bc1a",
+      "k": 5,
+      "manifest_sha256": "fd13f1597392aa38a27c515185888b88a0f2698cd5c474627a67d3319b454c8b",
+      "week": "2024-08-13"
+    },
+    {
+      "estimate_id": "f4a7abc70d7a17442a6aa5b8fc77931887bd2a55a1a9e43ce7ea3744644132b6",
+      "k": 4,
+      "manifest_sha256": "d94a1d702a891af83e567e9aeb60cacbb8a6604930427a0772a1718c70e295b2",
+      "week": "2024-08-20"
+    },
+    {
+      "estimate_id": "f81771e9bac73cc144c39428410416255a9384baead1b24066e3d179df624d5f",
+      "k": 5,
+      "manifest_sha256": "e23099d63a0db9d9b86fcf0fd1e1803eebd305f5a9da3b17a8d26b09614cbbbd",
+      "week": "2024-08-20"
+    },
+    {
+      "estimate_id": "08df227995838ca19854b68e0621653f58c34efb9572c7c483f7964d1f4d2612",
+      "k": 4,
+      "manifest_sha256": "c79e788bf50a163f3ca1b0e31d5256cc3a1e06ba5be220e16482f9bfae28d057",
+      "week": "2024-08-27"
+    },
+    {
+      "estimate_id": "75bbb9a0d27044af3b2f73423a7da214f3972e434732da7d95a95cc111be9966",
+      "k": 5,
+      "manifest_sha256": "207e7c8ef843a3200be7d8f78b5fc367cac1c7e2434d84f2b64369a157bd080f",
+      "week": "2024-08-27"
+    },
+    {
+      "estimate_id": "332b71a99b4e96e889c7e79836e82a8e9761edc059dcb4786c92c23a16b0b478",
+      "k": 4,
+      "manifest_sha256": "951b9449912bd65dba01c9bb741bc314814fab7420828a325bc073e3d798eefb",
+      "week": "2024-09-03"
+    },
+    {
+      "estimate_id": "52b332eca0cec9353f51db4b476102a052b1c1bc644a2baa0ddd6eb3711fba88",
+      "k": 5,
+      "manifest_sha256": "4571f2c0a9ae5222f12caf9edf1cf87396f6f6a6b18732ac3c2a87d73cc9c6ca",
+      "week": "2024-09-03"
+    },
+    {
+      "estimate_id": "360ceea85994016bdb8cef3ba54f7cd9b8252b98e6a267de31d26714a6fd2dde",
+      "k": 4,
+      "manifest_sha256": "c06fa1ec0613d9b01c8993a19743c4b5d7456bced45ad60780453a4f00c1d074",
+      "week": "2024-09-10"
+    },
+    {
+      "estimate_id": "9b82d9cc6d742e1b513ad98b56f9a1a44f4b7f15b19408e073487ae82f721ec8",
+      "k": 5,
+      "manifest_sha256": "b546a4cc22c2b17a110ad9ea9ad9b72c11b37a3b4abea5f0d235a9234f615327",
+      "week": "2024-09-10"
+    },
+    {
+      "estimate_id": "d5770a30e6a3c3011fe886e787483e6cdcc98ce6e6410d2b6a60ddaee4adad37",
+      "k": 4,
+      "manifest_sha256": "1ed8c8dcbe8e00080f63e7b3f2cf769755c78d7ad24b5849bf5306b95380a82c",
+      "week": "2024-09-17"
+    },
+    {
+      "estimate_id": "73aea80892b38ac06d23c52409d3fd10dfa19d5d1dd000c007186ba6c62fdb9d",
+      "k": 5,
+      "manifest_sha256": "310df083e8c0375788ae06d537c20c06d537c3ccf0c7d72e1985e08f8e43c188",
+      "week": "2024-09-17"
+    },
+    {
+      "estimate_id": "75bb96045afb85ebdd468b13a3b6577f46c9cd3281991eca6332cf256c4c9cc7",
+      "k": 4,
+      "manifest_sha256": "7a0c81b1d58867a6b671d0e63b520f94b02ee8af989dfbabbe37d82f3809a96c",
+      "week": "2024-09-24"
+    },
+    {
+      "estimate_id": "a400721e5ed9b438bb1733075e233d309a56986a24112ae024ce8c995a0bb650",
+      "k": 5,
+      "manifest_sha256": "b2bb3644f194a0319425cd087e1536a7e64b468ce40aeabf56bc631f4f18b970",
+      "week": "2024-09-24"
+    },
+    {
+      "estimate_id": "9ddac6a6eb29dacf43c69a32d00ed646e0e649776bde69d0371b3a735e699fdd",
+      "k": 4,
+      "manifest_sha256": "a3c019c0532c5e273eb9253235e5919039ffbba9ce0d0107262382db5b8ac0c7",
+      "week": "2024-10-01"
+    },
+    {
+      "estimate_id": "c968af8d88f9ed689e07b6f8d2887f74c30f43bebbda06df2babba14d2af62fb",
+      "k": 5,
+      "manifest_sha256": "45dca0d0387ad41bebdf3d869e3c9b2ea1a1f1160c8c8c4af89ccc0c79dd454e",
+      "week": "2024-10-01"
+    },
+    {
+      "estimate_id": "80ec4bddd598f64a8b621cd93ecb28d618ffc2346c1cd58530ab74aad3fc4f46",
+      "k": 4,
+      "manifest_sha256": "e4da8be8851ab3e4182a8f739101702994634f08202c48b2d20aa60009715329",
+      "week": "2024-10-08"
+    },
+    {
+      "estimate_id": "7a6cbbe5107b447e2bb2663324ba681a66751d3283fa4d22b4835d6325a48bfa",
+      "k": 5,
+      "manifest_sha256": "b94f7594f9e951ced19808d3407c9a2a9841c9f4f4e8e12aa8f1a6d6d69a1de1",
+      "week": "2024-10-08"
+    },
+    {
+      "estimate_id": "f08d76930f0be8c1184a7ec0059de6ee5614e48f424dfc4170f8d99b308a9bad",
+      "k": 4,
+      "manifest_sha256": "639a1dd1a203012aef60b19a0b36ccf0b2b655767d80689d9ca431b1514b9a43",
+      "week": "2024-10-15"
+    },
+    {
+      "estimate_id": "22a045d61256b74546e57eb51052f9fb965ac22c2cab7662b5ca6dd3eaa37e84",
+      "k": 5,
+      "manifest_sha256": "dbc26a4adf2514cc6a74d1a0c9bf242cb2ad6500525ebef8000e5819b8ab6479",
+      "week": "2024-10-15"
+    },
+    {
+      "estimate_id": "6eeeb88d7a54391c6fed3c2bf0146d3da0bba570a5dc0001eae36412a565b68b",
+      "k": 4,
+      "manifest_sha256": "fc70a6ecbbb4d5f13aeecddc3776f630650fd95817b29da699cc5371f7af4fdd",
+      "week": "2024-10-22"
+    },
+    {
+      "estimate_id": "00a170a7c3b7f5d8e8b12a906e0f4dd1981479ee99c944b28700c983b4ab4d01",
+      "k": 5,
+      "manifest_sha256": "53377f648d471c68085f1c81aeb06e07bed765f8ad97486790812a3b215be871",
+      "week": "2024-10-22"
+    },
+    {
+      "estimate_id": "5249ec247e0a2e7a0d4fe066ea4ea75dca5d6b32ab954b457346d7deb5362075",
+      "k": 4,
+      "manifest_sha256": "3a796ce701ab16f0d3bb945915213adc88ea626a19f8ddf71091b39ac10df8f5",
+      "week": "2024-10-29"
+    },
+    {
+      "estimate_id": "394df0bd27a1c8da5a257af6e00627502bf1437a8f4a2dd407b3734bbbb86d69",
+      "k": 5,
+      "manifest_sha256": "836e9fd0a979ad9d0b3ca7d4b952dbab36002227920654556f1e0ab7cdbdf215",
+      "week": "2024-10-29"
+    },
+    {
+      "estimate_id": "9a9b2bf4eb066f70df468b58f5e995acd6155e10de4eb040563eed974ff9a55c",
+      "k": 4,
+      "manifest_sha256": "16f8e360668ca543f2e56d6955a9866d7a8cb949d8a5a52a4360a21d47df9187",
+      "week": "2024-11-05"
+    },
+    {
+      "estimate_id": "a4f6109aee29cac597de99224b2011d510a9bf9ad12315955dddec55d09d9016",
+      "k": 5,
+      "manifest_sha256": "81adceff891db67c569dc74cdc5810c96d2203cea988591b7603327e408a0859",
+      "week": "2024-11-05"
+    },
+    {
+      "estimate_id": "539c4d03e0ff97ad1216ad72415fbf18cea6b3cf415f781e6ec423f33f0a38c1",
+      "k": 4,
+      "manifest_sha256": "3815b9fbe42be52ea1487c7f73fb5e831605f265f8239dc4ea9f05050bab840e",
+      "week": "2024-11-12"
+    },
+    {
+      "estimate_id": "c917c514bf06145904f4fda48d731312c93d4db6088b07a6f8d3035d6b006ef1",
+      "k": 5,
+      "manifest_sha256": "0295ce8c60d5063d058d0dd8689b5113b6d656c732773c54434ecc47f8cdeb0b",
+      "week": "2024-11-12"
+    },
+    {
+      "estimate_id": "3b29c338d3033b73a5b561be23004523e468b5317178ee83012274c631134c5d",
+      "k": 4,
+      "manifest_sha256": "2fa31ad19f3f5f54d79e701566029cc8d7537dedd0f4684ecbf8d303883018d7",
+      "week": "2024-11-19"
+    },
+    {
+      "estimate_id": "04f10ca503da4c4670f0d9aa7fc4de60c326ff1c9a1bdae8ca3fd9879b8ccb92",
+      "k": 5,
+      "manifest_sha256": "c052a80531431b281bf7d318b53ce37e86cd3ae6a55280c7567de1ab9a4e2b2e",
+      "week": "2024-11-19"
+    },
+    {
+      "estimate_id": "4f52ca1f4c3f376935e54faef19526ed5e3ae9eb0ba436a03c88569d298688f1",
+      "k": 4,
+      "manifest_sha256": "6b403619cf29d38df30d6af86c69f888a5954efa74c5484e85ca02714c405a6e",
+      "week": "2024-11-26"
+    },
+    {
+      "estimate_id": "446f3f9d85b78aca87dd63c8c24db93a42b460d0814203608002f395fb4edebd",
+      "k": 5,
+      "manifest_sha256": "d343dc7187f3a4ea7066667374dde64b8cda4b34688e4e16a8ad1cb6924aab76",
+      "week": "2024-11-26"
+    },
+    {
+      "estimate_id": "a3986058667ddee92b0c0e201a375b20e3ee968fb77a8734bbcbabeb4700d9cd",
+      "k": 4,
+      "manifest_sha256": "112b7cdb5ac7def18f8c30c0a585f4b9b2fccbeca2c4d19a460852fbb9c158e8",
+      "week": "2024-12-03"
+    },
+    {
+      "estimate_id": "24e94ef86d797d4bb030144695c41856a5ca8823d6e773a3d0e7625c4038231a",
+      "k": 5,
+      "manifest_sha256": "87a2a13425e43c2c5f36c5eba2cfbfa7314eabb42143a6014fed51f5a835aaf7",
+      "week": "2024-12-03"
+    },
+    {
+      "estimate_id": "4a3ec323b0738a95ce17dc38188767224d23b1c1db6766e5b34c83035456c7b5",
+      "k": 4,
+      "manifest_sha256": "03da613f0de9d650f5d2f5ce0183824d8983f79aa8643e4cb32ac0807f7e48db",
+      "week": "2024-12-10"
+    },
+    {
+      "estimate_id": "efefaa6d1af60b4aaf348c9064db68cf3da2a2ef06651c8c131d920a9fc3fba0",
+      "k": 5,
+      "manifest_sha256": "ad68bffa587d1dcb49ee150da7d9967f6e72110ba9465f8f08c63835dd38649b",
+      "week": "2024-12-10"
+    },
+    {
+      "estimate_id": "145b70605a88c2639d498c26a8dfbea24736861bb523e783dc735813100fd19c",
+      "k": 4,
+      "manifest_sha256": "70895383e9452f824c77b3d344ef79d44f18311337e9b8c3804c2a8643ad508c",
+      "week": "2024-12-17"
+    },
+    {
+      "estimate_id": "0e57bdae7bc828a943c43c280c5a05456a09c83bc8819fcc514745455051e788",
+      "k": 5,
+      "manifest_sha256": "1b9a3a6ca7ebd434bb70b3bb1c07ac12d84c71fad75bc48daa27a9c374455032",
+      "week": "2024-12-17"
+    },
+    {
+      "estimate_id": "267c8909874527f16fb8d69113a7aeea6996a0ae75220d295ec4f8b4b0632da5",
+      "k": 4,
+      "manifest_sha256": "05be31499660e66ffff17c7fc902040f84da37ea831dba86ef7bab99a3adebc9",
+      "week": "2024-12-24"
+    },
+    {
+      "estimate_id": "ec040c527a2c88caeef5e7f6fef606ab424ecdb30a8d1e987f0d87e646b97dc9",
+      "k": 5,
+      "manifest_sha256": "a8c9ac86c8f7397996296163a890732393ef38cfcd9c28bd1f19af4daedfd207",
+      "week": "2024-12-24"
+    },
+    {
+      "estimate_id": "0ff18c03792165e7f77069119c82bb69436becb2bae841ed135f9e6fd6957b2b",
+      "k": 4,
+      "manifest_sha256": "541b9bb3361c14009e0243a018e3a83230d8b4b148461ed822511bfcf53cd2c8",
+      "week": "2024-12-31"
+    },
+    {
+      "estimate_id": "6c5630a5f77fa5dc88cb73211f80db9cad37adad5c4667c1e2986c90db19edd7",
+      "k": 5,
+      "manifest_sha256": "8285a48854de3490fbb2b68069fa2b60dea48658dd9644dbec3104b307749508",
+      "week": "2024-12-31"
+    },
+    {
+      "estimate_id": "db83c393a106942fd05b4cdc6351047903db75255d4edad6ce57561c87f27472",
+      "k": 4,
+      "manifest_sha256": "71e89d072e4d0da0e13a546b5da4c023dc8a8607b186407e8f5ab8bf77748bd0",
+      "week": "2025-01-07"
+    },
+    {
+      "estimate_id": "19d9c90a08e9bbf19760911061dad405bbec2bba23f7f44f40506ed84040f3e7",
+      "k": 5,
+      "manifest_sha256": "459a041376f03d8c7bffe65727a5e5cf06166976ac4547a1896ac7a4a56fd7ca",
+      "week": "2025-01-07"
+    },
+    {
+      "estimate_id": "22e9c629e1a342e1f77bcc9e79719533d018790f6ba1126239ab664b07f53a37",
+      "k": 4,
+      "manifest_sha256": "b3d2eb8b47af1ae130e9e19061042584431413b1f499c67fa74cdf918f9d705b",
+      "week": "2025-01-14"
+    },
+    {
+      "estimate_id": "07e25033b17d9a2fedc1e52223ceb8ecfb4038b430c19593859f18a78d0c2956",
+      "k": 5,
+      "manifest_sha256": "e7c24bb0183a88fd0d27bcac64cead7077bc9614fe194b931d92660a3dca2369",
+      "week": "2025-01-14"
+    },
+    {
+      "estimate_id": "187d31a4a6fd4a74b34066858d1982198927cc705b5bf8a64eb4832721ba169a",
+      "k": 4,
+      "manifest_sha256": "6733d4cd5e37531cb86f39f2b6a5528b594735eca850d621cfb27c5fd39659e3",
+      "week": "2025-01-21"
+    },
+    {
+      "estimate_id": "da3e3b847b0a5e9facfdc19461cb7795ad4419f8b901ffd8fd6cb0c30701f1b7",
+      "k": 5,
+      "manifest_sha256": "381aef1818efd1ef98581a8d0ea4bdcc148d1a5970cbbff22e1bc4841ae12f8a",
+      "week": "2025-01-21"
+    },
+    {
+      "estimate_id": "b10ca0e0ae9b7e54c53493875a781f1ec436c9c976d990ab51450a9ddace0648",
+      "k": 4,
+      "manifest_sha256": "e1800ffb4a9438f5caddb849a134b55c3a611cef528021fad7ba01c6f0e04c4a",
+      "week": "2025-01-28"
+    },
+    {
+      "estimate_id": "8f3b93e1334fc65b7ccb3dd152313857df052f82ea09256ea3f4a0f421ca75f4",
+      "k": 5,
+      "manifest_sha256": "cfbcab286aecd412bdba663a4f42eb8a0b184ee4b18c0f2d317c8c707112c3a0",
+      "week": "2025-01-28"
+    },
+    {
+      "estimate_id": "90bd7c7ff4abb1e74494967aa4c4fcfef53937e1dfaaa9da76740e91510380f9",
+      "k": 4,
+      "manifest_sha256": "ce4bd28d9a8776a043c523aae42c3e3de458089421bea259041907810b8cdbfd",
+      "week": "2025-02-04"
+    },
+    {
+      "estimate_id": "cbe68bc1437aece7133cf9944f53f63390d3d9f4651d34abda4ac7fdd1c6d7d0",
+      "k": 5,
+      "manifest_sha256": "78c74ad2bc01bd7dcc416eb41cd1643a20d50e8294000ba8e4d1c4cc0dd98b09",
+      "week": "2025-02-04"
+    },
+    {
+      "estimate_id": "1d09be995947ffd7288b38c766d41d9294bec2e71d5b29d6bfbcdd38d56f77f1",
+      "k": 4,
+      "manifest_sha256": "4903e665251c237a4b814b3ec1364044570e0fa6a5597c4c5db1580461ce60dd",
+      "week": "2025-02-11"
+    },
+    {
+      "estimate_id": "abc57a76767129c6030150cf1c128646ccc7c0dd693e84c781505416b0426284",
+      "k": 5,
+      "manifest_sha256": "6d2343b96d2bcfd5fff7389afa57953d58784463e2924066b455b108e2f5dfa7",
+      "week": "2025-02-11"
+    },
+    {
+      "estimate_id": "95bc9d5b7c85a41abbb2b9b0d01bc163759e0fb3d9838fd1d17e115f0f3cbf39",
+      "k": 4,
+      "manifest_sha256": "7bc41adbae1d1de1b9a8509be22c8c2a1fd42458eb24411b64d77d41a00f96b8",
+      "week": "2025-02-18"
+    },
+    {
+      "estimate_id": "f885bd7553b2628cf1438adb303b0ed7f3c9fadaf1e31d8f288f80ba0bbbe332",
+      "k": 5,
+      "manifest_sha256": "30c2be7ef58293d7d3b2153c5e797a6c8501c3a3c5f5a1057510c0e23989d1fc",
+      "week": "2025-02-18"
+    },
+    {
+      "estimate_id": "f2958c0262a4a5fdb9bdc363864dc0ec67ea564f447c88fc6c650b365a8d7a43",
+      "k": 4,
+      "manifest_sha256": "709fe176e29cab0a34aee67c403b67fb0663c6cd9339a508c2998206e68ae0e5",
+      "week": "2025-02-25"
+    },
+    {
+      "estimate_id": "53eb6a63a4c4a650c622dac1852ece7ceff788303a68dffa1d4f31a3fd5c40c5",
+      "k": 5,
+      "manifest_sha256": "34d611d8704dad6225a80b179a79d85b80a1c9f679f3fce67ae1faff5776d90a",
+      "week": "2025-02-25"
+    },
+    {
+      "estimate_id": "bf66abf7ee72af86af6d2d603422d0921968691e8632adaba4033e34c355e71c",
+      "k": 4,
+      "manifest_sha256": "39c73915ec9612e9c29fee6d82f600b04b64f19b1c292025dff4cea8439f618e",
+      "week": "2025-03-04"
+    },
+    {
+      "estimate_id": "5f5ca405f81e2b32462430b2f73658cf5e09ed6dd0cce8117a4605f855007bdf",
+      "k": 5,
+      "manifest_sha256": "7bc552cad73bae957c57a77fdf15ab82d7123602b976cd870467ce23193caed7",
+      "week": "2025-03-04"
+    },
+    {
+      "estimate_id": "848f01679c483a675bea33d94b9ec8c519772632d1bee2183b8c8fe76cf562ac",
+      "k": 4,
+      "manifest_sha256": "e7e16f76395bf06e311b046510ed3fb39c744a58ebe03d0bc73c1ce361f0b7b2",
+      "week": "2025-03-11"
+    },
+    {
+      "estimate_id": "27979870808728724f253ce2a87cf76e7f2bd080bdb5f96047178394ee6f4d49",
+      "k": 5,
+      "manifest_sha256": "ea7366bd79b4f21557e3a1dd1ecd9de905e56dc8070627174d7a2fc5b05ce271",
+      "week": "2025-03-11"
+    },
+    {
+      "estimate_id": "fb7534a4409b4743208b95a42f23c3c41e645a00029c69dd5664e3fbf84140aa",
+      "k": 4,
+      "manifest_sha256": "345c2704aca16217b6c25719a8e8bcedfd6ffcb51169efe66461bed90a5145c0",
+      "week": "2025-03-18"
+    },
+    {
+      "estimate_id": "bfd2383f0cf8c46c848beb1c87a8f832ec18b822af604034800600b33fc16598",
+      "k": 5,
+      "manifest_sha256": "f73fe0c6911d35a12bea8fdf0ab37386cc5aefa25f8471d37e75120e4ffa7832",
+      "week": "2025-03-18"
+    },
+    {
+      "estimate_id": "9ab917f450a70681b033b3ffb9a0d900cb2e3481953c3aa7b4573af30e219061",
+      "k": 4,
+      "manifest_sha256": "f056974a90162ecb4dceb3eb064bd6e63dcef642c2971d75102995c5370e3027",
+      "week": "2025-03-25"
+    },
+    {
+      "estimate_id": "44544adbf0bbcecb0c663f82dfd9996352af02fbd7cdec13f77f8020bec43c1a",
+      "k": 5,
+      "manifest_sha256": "4a9c50064c6ec955ab04ca727570c51818a89315c4fe4781a36332f6035b729e",
+      "week": "2025-03-25"
+    },
+    {
+      "estimate_id": "9b851a9c60a6a899cf796e5548833bad0a0de73f3dac0cb67ca9e5ef2b5e83ae",
+      "k": 4,
+      "manifest_sha256": "8ec2a5c168cf84661e865e9671b47f19bab8faf8eac0f0033c50870ce6f57826",
+      "week": "2025-04-01"
+    },
+    {
+      "estimate_id": "b0028564886661531be819eec0beec859d04c57e4544ad078225b92a9a14610b",
+      "k": 5,
+      "manifest_sha256": "c5ce14ecdb805b21b943a8c298be5536bbe830fc77952bb58e6f622b3460b2ff",
+      "week": "2025-04-01"
+    },
+    {
+      "estimate_id": "89fccbafb3d672591d86125d3c22d181025577073a5feac5d90a4b43e516c0d9",
+      "k": 4,
+      "manifest_sha256": "f4e829af55eb23a0a78aa9bd1863a973d0eea544f1fb4f727bd8a2d0e2098b37",
+      "week": "2025-04-08"
+    },
+    {
+      "estimate_id": "94dcb38929a28c29ff47c636000a7ebf2c18c6951483e58c7479be035df59000",
+      "k": 5,
+      "manifest_sha256": "ba575a08d0800f71872e3d19b8dc420850ed4e17a9a6ddb97d601af5357d873b",
+      "week": "2025-04-08"
+    },
+    {
+      "estimate_id": "67964188acb8297c8da56a48af23fe666fcf5a802e907dd93a6356c537b1b48f",
+      "k": 4,
+      "manifest_sha256": "91fcff59b759dcedf057c4c32d91390c2b002e3d712d609713e61891ee1955fe",
+      "week": "2025-04-15"
+    },
+    {
+      "estimate_id": "306f17580ba9514ede7d8c655145c5b458c87e8d746ac6fb069221a1b27ff765",
+      "k": 5,
+      "manifest_sha256": "64988aa5cf111fbf974ca7465d0ec95f9c397c935c0c9e3debce41c2a3d94798",
+      "week": "2025-04-15"
+    },
+    {
+      "estimate_id": "64cbf5bc7164cb61f80bce41fe14c7e259f0b80574122a5471f75a67ef5f9a19",
+      "k": 4,
+      "manifest_sha256": "0342e121981121c0b7248dcbbf1031b9edaa918854d7b4e5251b62dfdc656261",
+      "week": "2025-04-22"
+    },
+    {
+      "estimate_id": "1ae5c697d04a62213800e33bfe61b84d19632a7687b79b564eb5e65252bf3eb9",
+      "k": 5,
+      "manifest_sha256": "4c3d4264b189fc80238f451f8d2c477595b2cc2010d424f4ab097a50e614ec6d",
+      "week": "2025-04-22"
+    },
+    {
+      "estimate_id": "2ddfcebaedd0dd8df75b0cd74e4e032134913752f1d044cbc34b9de26c298e47",
+      "k": 4,
+      "manifest_sha256": "49189292a32518c51549f09d41aee921806760458c65a13cc713d01a42054829",
+      "week": "2025-04-29"
+    },
+    {
+      "estimate_id": "6ce1522f288347fb5a752366ae24fa038b807f8b7c708ae7a31bf6e41bcdf3c0",
+      "k": 5,
+      "manifest_sha256": "1057b1240ee228f98b1a5f76ec0ff87e7b513d9918864f157db9815bd3225754",
+      "week": "2025-04-29"
+    },
+    {
+      "estimate_id": "c0b709a307035dc6ebedfa9079f872c42da795752467aa761398aba177d3f0e6",
+      "k": 4,
+      "manifest_sha256": "26d547bcdc3ded5f7deac3a6c31eb3bec9d9a6f3c720948284ffd2ed1a78fbdf",
+      "week": "2025-05-06"
+    },
+    {
+      "estimate_id": "aa2f5cebc3aff0e99d48a6d99985ab86a889668565bd12fffac940c21dc0901f",
+      "k": 5,
+      "manifest_sha256": "78ec9c035706c8fd172e78ff469849f31ddc5d0d8cc7e295c8053f0dde8fc79d",
+      "week": "2025-05-06"
+    },
+    {
+      "estimate_id": "ada017a3757d983b6923d8ae94cd1ba0a6897cdef3f7a82e5b3200d695a8ee60",
+      "k": 4,
+      "manifest_sha256": "21f58f9c5d205d8981eb9233b1a375e696c265b97a7b126c57400e5299ae2510",
+      "week": "2025-05-13"
+    },
+    {
+      "estimate_id": "17b64f28e9be161d448c290d51cc9c25e006a0924b2f859c4d01995cfa84e6cd",
+      "k": 5,
+      "manifest_sha256": "e3d99b85a1cf5c08bec6d101f3c25e7302e19e2d0937e1015756b4687e7ca0d3",
+      "week": "2025-05-13"
+    },
+    {
+      "estimate_id": "da320d28847613aab013dd34dff1f558bdfef73ad9291e07ceab33c402f06a82",
+      "k": 4,
+      "manifest_sha256": "62f611cf6b9cdbad5e7353fd66e58dff940dac5f14b9b029a0e2063be1bc5908",
+      "week": "2025-05-20"
+    },
+    {
+      "estimate_id": "96b2efc3228a2c1a60a25e54de590e8da6ee20a0cfa31a1204fff68cb549a50c",
+      "k": 5,
+      "manifest_sha256": "4761232044ea7eddf036ddf1384a3584ef2fa69bc6e64e577914012f21d5d971",
+      "week": "2025-05-20"
+    },
+    {
+      "estimate_id": "b047de281aea862d1ae1bb20a89de5f0e8a33309f553c8963d7b8f1ffd71e947",
+      "k": 4,
+      "manifest_sha256": "4bbf5a22767a9d461b09a60fc4d0ce31be47583bef5911233cf95ccbb4f72e77",
+      "week": "2025-05-27"
+    },
+    {
+      "estimate_id": "26d952b907c3406b18f059a472aecb0ab3f258fac4d40c342f0d05a79274eac4",
+      "k": 5,
+      "manifest_sha256": "dc7becfa50ec440961e6e9b8ca20e6c86e1b63b3d1f4595f8655e8f0daaa36d4",
+      "week": "2025-05-27"
+    },
+    {
+      "estimate_id": "878c15b3d77ac66aad357a9d95bd881cb8323b51423a969958cca0969cbbdced",
+      "k": 4,
+      "manifest_sha256": "6c7d3d3a56a41e5936f05c6fab9706eeb36b0ffbce9ef83f557575faefd50b29",
+      "week": "2025-06-03"
+    },
+    {
+      "estimate_id": "80de58ef6e3a324bfa73f57dade909d81f848c1dabab72050c0bd571482dd623",
+      "k": 5,
+      "manifest_sha256": "6c9f6d39cd9dfe8a5268438df7245f2b24bb616cfa6d89a6444800957117c654",
+      "week": "2025-06-03"
+    },
+    {
+      "estimate_id": "2d1139e7c7610d0c1842915ae5fbd1f5b717a9d04907fd8e9c6419d6f2a521e6",
+      "k": 4,
+      "manifest_sha256": "6541fb5dc84546ec177b1da51afba9e01bb8b2a54bff7d43ac1803a47f0b6d0c",
+      "week": "2025-06-10"
+    },
+    {
+      "estimate_id": "f67767731196db10956d2a23f8af29bb7ead381b733c4229d22d6b0c75c32cb6",
+      "k": 5,
+      "manifest_sha256": "b9def7d70851f55d40471032811bb87fd960641bd4982cf513e67b7478abe3dc",
+      "week": "2025-06-10"
+    },
+    {
+      "estimate_id": "ef4829fdb4b03ba88016046df2a9b63ab902c6c8fcb820ad85386b11a74ba892",
+      "k": 4,
+      "manifest_sha256": "5c6c0fc7aa570d72a8d0a6830ed9c24a667541281af72924945da72b4bc8ed00",
+      "week": "2025-06-17"
+    },
+    {
+      "estimate_id": "67bee21ff006d9328d11b08f4e76d096d0b0e04b57f2ba942198efe0701a8b3a",
+      "k": 5,
+      "manifest_sha256": "21d0be1736ee39b962b5056f3046b372dcb8b7c0fec938f169f4c26c503cebac",
+      "week": "2025-06-17"
+    },
+    {
+      "estimate_id": "ce02f69ccec4e8dc7dc15ec1bb9a21c157549fe4816faf3e0b9afc42b0fc1e2c",
+      "k": 4,
+      "manifest_sha256": "0688ddb16702c3fb9cbb5106bb5998d0a833273d7bf89d4e5e5c8196c0f140de",
+      "week": "2025-06-24"
+    },
+    {
+      "estimate_id": "93cec9394d3dadb8deecb0e3a698284be2f05accb1bdd9cc4c7b16fc53376b53",
+      "k": 5,
+      "manifest_sha256": "1be90112c41f6205d2ac48fbc7a3f8e22967a5359f46095084f0ffd83713e0c9",
+      "week": "2025-06-24"
+    },
+    {
+      "estimate_id": "e47fccc11e47e0d8b5438263e756c437facf8b1cc7d7f22dfcc55650ae3c0ae4",
+      "k": 4,
+      "manifest_sha256": "c22fef67b8503ad25ca2da23c321782e34aee3df211b07347a88199e005a29b2",
+      "week": "2025-07-01"
+    },
+    {
+      "estimate_id": "536cc9d9117b6316bcdffc0f88aacbbb9a3c136c896b3b5e0abe17d861f87975",
+      "k": 5,
+      "manifest_sha256": "ad20785635d88355d1ce163b8f4aae821d10797b19ec2cd143a8ecd7f6641ef1",
+      "week": "2025-07-01"
+    },
+    {
+      "estimate_id": "d125f9be35e80237b9c9c9847a5b42901a0e2fed465d31f07331801185483d9b",
+      "k": 4,
+      "manifest_sha256": "aa900f02e0fdbb76fdb7937cd732525c8025dbe7010acbea1bf7f7facfdae3f6",
+      "week": "2025-07-08"
+    },
+    {
+      "estimate_id": "5330060f038c924bc4bcc108e0c00a3df9695102db2cfbbcd4b5898833d04513",
+      "k": 5,
+      "manifest_sha256": "298831709d911fbb0c830fbb16b3059ff946fa16cceab9cece89cd03052c9022",
+      "week": "2025-07-08"
+    },
+    {
+      "estimate_id": "e539bf2297d2a68c6256204b72ca40e5c55aa7a68a34876a9046e79c389d892a",
+      "k": 4,
+      "manifest_sha256": "527f24487867589ec44b0b941dad7df07c715620803dba2ff8631fdc035801e4",
+      "week": "2025-07-15"
+    },
+    {
+      "estimate_id": "87466ea3a12042dca049a51974420c6a88594e3883b721a7a3bf69aa120928ea",
+      "k": 5,
+      "manifest_sha256": "0b8f3bc9d8f86869c08c3e50b228b72ee092efe54ae965b5613e929ea9245630",
+      "week": "2025-07-15"
+    },
+    {
+      "estimate_id": "820db8f8906279c1ccc73e5caca347b4de290c58b2d271f06774fa0ec9d00f09",
+      "k": 4,
+      "manifest_sha256": "9d7b89aee457578a19f8c1de48b5975fd2ba3ca45142d335a20fbc519a91df58",
+      "week": "2025-07-22"
+    },
+    {
+      "estimate_id": "e73c875bb3463b57fab1a6929a61fe727edc62ba0dc03e99e8e40ab6148cc34f",
+      "k": 5,
+      "manifest_sha256": "88d544f07ea04530e81720bd15f5ed495b1b2eb943fc5983b521eb97ab99d37a",
+      "week": "2025-07-22"
+    },
+    {
+      "estimate_id": "d27e079f7c9a2df9a5477138676c902224fc73698968514cd0fd35eef8017247",
+      "k": 4,
+      "manifest_sha256": "816a8b10fa40111e31806fc6a598176bf5eb91a9c701cfeae6d48f991f29086b",
+      "week": "2025-07-29"
+    },
+    {
+      "estimate_id": "ec974f0bc8e5287e39aa33d45075b43293897cffd259f7a4799edc4412e2f6ef",
+      "k": 5,
+      "manifest_sha256": "a17267400dec49f2060cc8a3a67df1cb5a5dc84b7694957ca64fa1853dffd830",
+      "week": "2025-07-29"
+    },
+    {
+      "estimate_id": "29d1b933f82f9476af28021627a1734dee878b3f8b464868f373a3891fc04d27",
+      "k": 4,
+      "manifest_sha256": "4ef5de31f803cb32ecc96895ce48c0ab516bb077426b2c96bccf6060331321f1",
+      "week": "2025-08-05"
+    },
+    {
+      "estimate_id": "149309fe0d7f3bdc920b848b475e487bfc250c52ac6304f27ff118d0c6596dfd",
+      "k": 5,
+      "manifest_sha256": "6f8b5c03715d752a6bc9a1f9d306bb0a0b82ca4f2190c714edd3bb5ce66f60f9",
+      "week": "2025-08-05"
+    },
+    {
+      "estimate_id": "3d47b96964e086affabafa8f69882b1cd3547dc82369a10ba8a73750bb9308ad",
+      "k": 4,
+      "manifest_sha256": "762b1eadbe2a2c112f6951807a924cd326966395aa149ae9d8b1e951531e7d90",
+      "week": "2025-08-12"
+    },
+    {
+      "estimate_id": "57d5f695bf38205fe37d5c03849a92ed25193ceaeef23852e66115913be752b9",
+      "k": 5,
+      "manifest_sha256": "a5332bdd16b29860e1ce0b88b67739acd5347429ee234f727f5b814c420f8456",
+      "week": "2025-08-12"
+    },
+    {
+      "estimate_id": "c2e99eca30c05270b1c61f28a5eb800c275bc2554d262744e35a7c241edb7790",
+      "k": 4,
+      "manifest_sha256": "daf69634eb700c951d3de1cabf11614744efcd536224d35247403be41d95238a",
+      "week": "2025-08-19"
+    },
+    {
+      "estimate_id": "71fef89c4f8848da98a19e41168aa0c68871506aa397ba9ac7a8168f2bcce5a8",
+      "k": 5,
+      "manifest_sha256": "8accd5c5f3db775f787eb9ca09352a66ea7d1cf8b868f11d08b92e2323b3f699",
+      "week": "2025-08-19"
+    },
+    {
+      "estimate_id": "7fd5df8ea0cc56b0ea515d0d2b306884d7116718f0015137d06a491727a8ec23",
+      "k": 4,
+      "manifest_sha256": "ab99a80db7601db86e451e615312f9c7335139818c5f811f270f7c471c319c0e",
+      "week": "2025-08-26"
+    },
+    {
+      "estimate_id": "7c0b9efb1fae705e890746f7bcc840aed922d3cf3bf3a663ee0cf0c6435162da",
+      "k": 5,
+      "manifest_sha256": "c45742da12014a07bcb3843c283fef0ee5941fc871feb59ef55e605de0fad6b9",
+      "week": "2025-08-26"
+    },
+    {
+      "estimate_id": "6cd248518557c6b3265352949e868cd0083f4ad873a53b71bdfb6a826664d5a5",
+      "k": 4,
+      "manifest_sha256": "c282612592c3278fe339a21a1d08ce09c157991cbf3994bf04c84a5389f3b9d4",
+      "week": "2025-09-02"
+    },
+    {
+      "estimate_id": "db00f3cf04822834c2a0ef9ed4c6b42e52d2c918eae4058e343e6544a3ddf755",
+      "k": 5,
+      "manifest_sha256": "4881500116a4c906fb9924b3a21279cd969ebeb4a8433d9ad3d9e392efac6bdb",
+      "week": "2025-09-02"
+    },
+    {
+      "estimate_id": "4257f54a22028df5f5dcb89fa41e08bc40f1ef785995deacfefd366d2289ed84",
+      "k": 4,
+      "manifest_sha256": "9ebd7225867d5c1e92b391322c151c373ecff1b6318460a4c3b904e37b657633",
+      "week": "2025-09-09"
+    },
+    {
+      "estimate_id": "2355418e5bcb230a669f27a1010586f7b4ae0c1fc8e6437a420cbaef3003b52c",
+      "k": 5,
+      "manifest_sha256": "c92aefa9258d2445de63c3a04b97411ebdaa4906386f3f470d9adc3ffdea2e3b",
+      "week": "2025-09-09"
+    },
+    {
+      "estimate_id": "c977c5fe0261d7c5c1b65ef4e6abb684dd6b822f498d204e051f1d3cb2486b2c",
+      "k": 4,
+      "manifest_sha256": "c5d27c20b84cfce8d9673addeae09bce7274aafd2ed8e9abb82ad70ad56d863b",
+      "week": "2025-09-16"
+    },
+    {
+      "estimate_id": "db494c1f1f5e23fee626260c59412d27478251fa380e4ec0c0401dd76b785c8f",
+      "k": 5,
+      "manifest_sha256": "ae7586ae037497da0a9e65674e5e052250d27ea74285b5219922e3c370fc36d7",
+      "week": "2025-09-16"
+    },
+    {
+      "estimate_id": "8c6a68f603630bc032c2eeb2944f6b4bc25f2bdb86200272688b9ef7b049c015",
+      "k": 4,
+      "manifest_sha256": "27cf9a1d68678b691e9a224dbaec9bc3d22fc4dd29524451f69092ec0e22ee82",
+      "week": "2025-09-23"
+    },
+    {
+      "estimate_id": "ddc594713cc5f90d25bb406ee63210ad2eea704443959d2f6c45bf86c3bca859",
+      "k": 5,
+      "manifest_sha256": "e1f141d0285ca55d951988b7fbb24d4d8032db5a96ebb13e5128235d053e0964",
+      "week": "2025-09-23"
+    },
+    {
+      "estimate_id": "b852be5e051452ebb61e122340bfe51b96d16a0f1a54dcbd9e0d333255c80937",
+      "k": 4,
+      "manifest_sha256": "a3decfedb37c78ad2921a142570896e1dae87116779fcd6367e904bf65477b0c",
+      "week": "2025-09-30"
+    },
+    {
+      "estimate_id": "4a136f8e94e6c4a2d5d8c0cd5ebc81f60c172469d5062a0961f4d42f67b7c29a",
+      "k": 5,
+      "manifest_sha256": "d0274cb9f8f15706119215b26e8d91224a1833d7bf833968fa8f5805ba905f18",
+      "week": "2025-09-30"
+    },
+    {
+      "estimate_id": "836cf6268897c3ee4f156731a2ddea9fc929b27e83f45330bc3860f6b9b26a71",
+      "k": 4,
+      "manifest_sha256": "f5fe2e5d3224654c21c22938bc537f21786bc813595092c8cbb29d2c0e474b48",
+      "week": "2025-10-07"
+    },
+    {
+      "estimate_id": "52582adbd7a525fbf10ab3456eca56a5ccd1401d9d6e3f085da909df0b67231e",
+      "k": 5,
+      "manifest_sha256": "36c75fee7bdbb474477680f0e542f9c9f41cebcf90b4e7e5d5c717f6ae9568d4",
+      "week": "2025-10-07"
+    },
+    {
+      "estimate_id": "804e25372c0c5d6fa558d8d542231c4b2ed5397f222e0cdde03254f3d489172a",
+      "k": 4,
+      "manifest_sha256": "4ce47e18d7bd99c210d6df713d97c16e67d6fd4bb35313a3d488a88b2776a833",
+      "week": "2025-10-14"
+    },
+    {
+      "estimate_id": "2242dbbad0596b2c341d725fc685a4eab0aa76a12fc893da4243f2e220d9dd40",
+      "k": 5,
+      "manifest_sha256": "1dcb8d888d15f48feff8a2be8fb5946b2355c94f6bfbfbdc140bcca245daf3ec",
+      "week": "2025-10-14"
+    },
+    {
+      "estimate_id": "5fdd6facac7e7eb9731e472f5d3082ef3c02ee02602709b10a3e6d7310bc5769",
+      "k": 4,
+      "manifest_sha256": "bed4df5f3cfe263a25f66f230cd98bc5531412c9c237116d115e387444629b67",
+      "week": "2025-10-21"
+    },
+    {
+      "estimate_id": "bcd448ad14919b14e90a22ca96eba3339670c81db8e0753c7b6025807835c408",
+      "k": 5,
+      "manifest_sha256": "5dc5316078e6b98afa0c8efc88915d93170b0a44933186a59ac9773304f588c9",
+      "week": "2025-10-21"
+    },
+    {
+      "estimate_id": "ed0fadb102ffe86b069e08ac1a9648abb3e44f2d705ed4420b2caa73c0f6279a",
+      "k": 4,
+      "manifest_sha256": "d8744ba509f80007ab1d490df72d8ca24101b121fb658db041227c804ef3e8b5",
+      "week": "2025-10-28"
+    },
+    {
+      "estimate_id": "a241fdc18b43852fbeeb3e039d8bb34650a698f65d6fe0fe3a19b97229a5ae43",
+      "k": 5,
+      "manifest_sha256": "64e4290df1a485eb9081f8269dbee098348ec5afea8cdd34338af2fb2ad63842",
+      "week": "2025-10-28"
+    },
+    {
+      "estimate_id": "1a44492a9fe5aba21268b6b26793b517c6e3962f47febb9eb4333eb93e97f1af",
+      "k": 4,
+      "manifest_sha256": "11a106e985e0be3eaecf61b4bfa4facc3f354ee0f1360e002d5d563eb565a59b",
+      "week": "2025-11-04"
+    },
+    {
+      "estimate_id": "f281418543362f0f0fde354d9681c00975e8bea00b58ef51f5a52d7b4c95b894",
+      "k": 5,
+      "manifest_sha256": "1854135680a18e367b0a4d95c2b9763dd9ee78e33c449056ee56b02b47235294",
+      "week": "2025-11-04"
+    },
+    {
+      "estimate_id": "f664f80898a75340809811ad1ad7a4c08297ad1edbd493d079c3cc72cfa3cb08",
+      "k": 4,
+      "manifest_sha256": "db6a20cc0ca03c96214f689663cf81f77e0b6b0d1429aa0995f5840e56f70a8d",
+      "week": "2025-11-11"
+    },
+    {
+      "estimate_id": "8cf36200010b8ccb6ba9803e921da211ddb34b3b76cfbe160525269f78c8a470",
+      "k": 5,
+      "manifest_sha256": "45112528c54d21def5d45b0e5830fe7568e76b26834129c4eaa07bb75409aa28",
+      "week": "2025-11-11"
+    },
+    {
+      "estimate_id": "8a91eaeb5616821042be33e8b8cfb187d4f5bb60b835079236e5abceeaef5cb4",
+      "k": 4,
+      "manifest_sha256": "3cfcde2a62fa0816a187816d1e8621608c136bb2e7da5f9d18465c9e0d3f13a7",
+      "week": "2025-11-18"
+    },
+    {
+      "estimate_id": "7f482498a0898f3527b8a987363c38c6ee9d7c31942929c5b6f20bd60fd12538",
+      "k": 5,
+      "manifest_sha256": "b19674180e9c9d87da47a3de9d1203e95f2939bea33e55f06083760866915b66",
+      "week": "2025-11-18"
+    },
+    {
+      "estimate_id": "02866fef683781e2551ad20c4d706b20989effdea8cdbf006e1352932e0034c4",
+      "k": 4,
+      "manifest_sha256": "689382dc0301688b583d9603fd9488a3103b1c6f8f7e45b2e5013d562613f4a2",
+      "week": "2025-11-25"
+    },
+    {
+      "estimate_id": "101738cc8a91325a8793d3fbe1953503cb83ff2c4dbcff359e644dc38f98b980",
+      "k": 5,
+      "manifest_sha256": "19aed191bc7c6f5f7488c3479847f8f8727744ba4f0e592d653d70b82dc97fa8",
+      "week": "2025-11-25"
+    },
+    {
+      "estimate_id": "20295ab81cbe41360f75bbc44dcd61c2a81051e84fa48ac23ee10a76a111cee7",
+      "k": 4,
+      "manifest_sha256": "33ab4ccf4e386a6684b297d7d8198b4cfecb6c754731e6f911569634312678e8",
+      "week": "2025-12-02"
+    },
+    {
+      "estimate_id": "17888639c2f92c58b8561cb00ab80ed88a99b156cc2ccb15dab83195537a3a83",
+      "k": 5,
+      "manifest_sha256": "168ed584c2878fb35c7b6028c0b8b20fbbe92e516c4c12f596a3787de5ccd3b4",
+      "week": "2025-12-02"
+    },
+    {
+      "estimate_id": "99f21bc1794c4e0acf301e04acd1306d12b78542caf75fd960daf2a3f0942df2",
+      "k": 4,
+      "manifest_sha256": "a9f3e40d8b61979a22137dad5cc986537c0155f63c3ca67548c79c7a38ac0077",
+      "week": "2025-12-09"
+    },
+    {
+      "estimate_id": "a5d877145e54ca6be00f0acefbe4dcda0659b1947654ce2756a2c7aee199279e",
+      "k": 5,
+      "manifest_sha256": "849745a370cac0897a5fdcbce1f72d7910f4888f33365b35f3fc4e301195b714",
+      "week": "2025-12-09"
+    },
+    {
+      "estimate_id": "8b25ad72389870a032fffc241fdb2288a0110c018cef06e059ada066325c9fe1",
+      "k": 4,
+      "manifest_sha256": "fa2bee2dc23f866e0a780c50e805d19ab9faee1f8fcc75f66e4d600680a41163",
+      "week": "2025-12-16"
+    },
+    {
+      "estimate_id": "273464e66c02474aa58e3921f726723a45446fc8ad49a96c5624a6031c370bdd",
+      "k": 5,
+      "manifest_sha256": "931e301c36a24720dada5d1bbc5490c1e2aa5b3566db0c481b8b54015bcb5f84",
+      "week": "2025-12-16"
+    },
+    {
+      "estimate_id": "effce9f569d7bda037df7e9f7d8749bbb258ed012ff4f7d13c3253890ebf842d",
+      "k": 4,
+      "manifest_sha256": "341d68b9f7e94a5fd27c182343a0f420ce82e0ff4f14abf91576b6af857061eb",
+      "week": "2025-12-23"
+    },
+    {
+      "estimate_id": "cca2eea2f69cf8accff55f0486079ad870ed7b3f46bfe70856429760359b90de",
+      "k": 5,
+      "manifest_sha256": "d90b5d2f77b86db921d5716f331ef50ecda351a99bee7b76866421b834387c56",
+      "week": "2025-12-23"
+    },
+    {
+      "estimate_id": "9d89e855651127f469127c61fef0d9849f54c734c0022e0257571e82c02ecc9f",
+      "k": 4,
+      "manifest_sha256": "61184943957575722c24df4c7f06b3405c5aa8668043692e0fff4021de1765ea",
+      "week": "2025-12-30"
+    },
+    {
+      "estimate_id": "b58fc491f47e74f26bed056b6ad9b7ea3f923618208b56b3d0c45f46890bc10b",
+      "k": 5,
+      "manifest_sha256": "1cb0cc8188ce747f337c77b29517b009c99a990d2c6a227717aa7587774f2999",
+      "week": "2025-12-30"
+    },
+    {
+      "estimate_id": "55132842bca13eab7b7c26e8bf2ad248c50962a34a5354e6597465a154dfe561",
+      "k": 4,
+      "manifest_sha256": "fef3406b87c20107be6e12b7440e0da499eb7ec4b5be81947aef0cea252d0215",
+      "week": "2026-01-06"
+    },
+    {
+      "estimate_id": "d0a8a4148b0efb115a4cda66c5167c90758286f49cae6d940fa2221e1c0d3c94",
+      "k": 5,
+      "manifest_sha256": "5e4dd699ef73330925218b80fa6f556fcaf0522a79c879897cfd40d23de113c5",
+      "week": "2026-01-06"
+    },
+    {
+      "estimate_id": "edc07a8a22c43a49ace39e2adf8fd7b745b2a7d908cbefa03386f66fa870a5ec",
+      "k": 4,
+      "manifest_sha256": "b8d7a0a3d448facd6a2fbb80eefb702e9ce1f974a06da63287af76016bc244d3",
+      "week": "2026-01-13"
+    },
+    {
+      "estimate_id": "907097133a1179c0a7a549480bc1a510960a5cb6b3dbeac26eb88f7944ddb33b",
+      "k": 5,
+      "manifest_sha256": "9d63f948ca19d188d66180e3c50a0c85d8cb6ac63701f932a23cb040429a31d5",
+      "week": "2026-01-13"
+    },
+    {
+      "estimate_id": "ada39b594b8af80b81a092181b5aea949435b8cae6ea2d2f2644484e74702a7c",
+      "k": 4,
+      "manifest_sha256": "c85eb3971ab6036e888613740215b38503917d8b2fc5df16a165cf181be9ff0e",
+      "week": "2026-01-20"
+    },
+    {
+      "estimate_id": "17497dc3d4e36ba5c10f17966d2149a7606baeedacdb12f2f06c72c895c31439",
+      "k": 5,
+      "manifest_sha256": "d9f67c7c01a0576ddf199730049edd6efa520348b738a5cfbf373a4ac0a4dbe0",
+      "week": "2026-01-20"
+    },
+    {
+      "estimate_id": "d986f6d49cb5a0186e68cb66fb0c3fdce15775ae8dd4a9da1c51abfee2c5ac97",
+      "k": 4,
+      "manifest_sha256": "01a2f05940d9374d576fb51b7e23b17b3ae6b9bb416f16782cf2514f08baaadf",
+      "week": "2026-01-27"
+    },
+    {
+      "estimate_id": "53a4746624ddee8a7508e3f3998b8c3ef835359e13da3f6304c029101d7a573c",
+      "k": 5,
+      "manifest_sha256": "ad1963698fc55ae8c2bd1759e9d8cf7ba60b30a89718a8b4e058c149d300dc0d",
+      "week": "2026-01-27"
+    },
+    {
+      "estimate_id": "9fc4d0582f1c91588638430603748b2ff656c5c34fed258617a29d0c147f9b6f",
+      "k": 4,
+      "manifest_sha256": "00ac981463a2e3d6c0d09d5d75443809e07948c4a813912c9e8d023bebf32209",
+      "week": "2026-02-03"
+    },
+    {
+      "estimate_id": "fb174e46b74bffe4c4b03148578b96f74a0daaaf8cdd6fe62d8319081febf850",
+      "k": 5,
+      "manifest_sha256": "dce22f1028572e395f5efb2bf434b28a689154ad765267056969d5bc6445a2f3",
+      "week": "2026-02-03"
+    },
+    {
+      "estimate_id": "0d4015d29ab58e6254175aa3cb711f8882772abce530bba8a79c7ece4b99f47c",
+      "k": 4,
+      "manifest_sha256": "e266549359a5ede52576c6bd71caed89ccdbaec16902b34ab723c658d506ff06",
+      "week": "2026-02-10"
+    },
+    {
+      "estimate_id": "b1ef1fb53a98b394b1667e9c86aa84e7870ec9093f8520f58e7e829c9059730e",
+      "k": 5,
+      "manifest_sha256": "746276c1e558c10a4c28adc3aaa2e050c50cd189640f5e2fe10799903e3d39a9",
+      "week": "2026-02-10"
+    },
+    {
+      "estimate_id": "bc26079a38838b2647f2d6b813dd42cb1dd988c057c019d27aa73b328364bfa5",
+      "k": 4,
+      "manifest_sha256": "320033f2c2c0da3280824d3b37a2efd0207d5cd178e40d32d5303d92a530b9f4",
+      "week": "2026-02-17"
+    },
+    {
+      "estimate_id": "f45b430c99284e0efdbfd06c74085b0e749dc6cc5882711e24d80a53914f6a05",
+      "k": 5,
+      "manifest_sha256": "56ee89643b62b00d38ae76c445d32f1635a32550bf47e5ab62f131b04948da09",
+      "week": "2026-02-17"
+    },
+    {
+      "estimate_id": "1bc73f0c9866a5a49dc234ada24661b2d00c81544954b3e52075431ae6a4759a",
+      "k": 4,
+      "manifest_sha256": "2f995cf8b660080d287deca9dd71553c0ce09a505c06f2e0cc7a279f9e2b1b23",
+      "week": "2026-02-24"
+    },
+    {
+      "estimate_id": "b653267065f2224da9d42a1d067e2e5ffcaab03f08ee5bc6c51704fc6b9d95b4",
+      "k": 5,
+      "manifest_sha256": "fa76075db5ac1de6dc4df3f7c7ae8950c91c21d4fdce5425f88afc10956a3b0b",
+      "week": "2026-02-24"
+    },
+    {
+      "estimate_id": "fad2805a1e66e426569b87a79a62a2dd4d8849a250201167a40f3d2ff2733472",
+      "k": 4,
+      "manifest_sha256": "1789a287f3ce30b63f5dab5257bfe871658a413f07d7cb4c61487a4847e6fdd8",
+      "week": "2026-03-03"
+    },
+    {
+      "estimate_id": "0d56084957e4cb42b0831189ddc972d2ef04dd7651d02d3673de869d77180ca5",
+      "k": 5,
+      "manifest_sha256": "769ef82e9a17fb47f94a1ae711c7837f98b91a88591b80f5f5771cadde6a3385",
+      "week": "2026-03-03"
+    },
+    {
+      "estimate_id": "ff22af59ca706e98a1c86bdfc8e56fde72fa4148537390bc5900258254755928",
+      "k": 4,
+      "manifest_sha256": "091c11abedd630446c9a07fbe806fb7508403fb660d97a5014d7d0a267c44719",
+      "week": "2026-03-10"
+    },
+    {
+      "estimate_id": "7098e1c1e2bb474a44baa5b65f0821ed3ed05984ae0cbd3c182d87805900ac98",
+      "k": 5,
+      "manifest_sha256": "2517d4cbca0ed54c0fb3f96590c2c80cec7b7b6b3729c482e0a50c1c27447930",
+      "week": "2026-03-10"
+    },
+    {
+      "estimate_id": "38fc40014fc15f4466dcd60ed0f496c82e53f3d87ef70a5d9fc00d74e4557104",
+      "k": 4,
+      "manifest_sha256": "4bcc9bd80d1de1a670061aefb77a19a7fd2d62d384a0fc14f222791dcedacdc8",
+      "week": "2026-03-17"
+    },
+    {
+      "estimate_id": "a4070785637e9f3e89a05af16b778e9cf9fd18152375856ddf82c0096e269239",
+      "k": 5,
+      "manifest_sha256": "81310a252a616968d6d34a79781788cb64d125bac35c5e710f74fe7b287e5f10",
+      "week": "2026-03-17"
+    },
+    {
+      "estimate_id": "320753697b703aa0de1e1caeffe4097a02e884eb558eca8e7307b53475490925",
+      "k": 4,
+      "manifest_sha256": "d7389dc9e3b964a5b462b5d6879ab228884ae7ec18228a52e8eaca4a1948b53f",
+      "week": "2026-03-24"
+    },
+    {
+      "estimate_id": "ae2ebe1430213e0f379723abd5b8024621a9d81988b783757cabe2bfc3968eb2",
+      "k": 5,
+      "manifest_sha256": "591d1ba6b8d0e8a0e833a0befcc8d5377e94c3e1bd09e1a434ee0f5cc5486c05",
+      "week": "2026-03-24"
+    },
+    {
+      "estimate_id": "824db2cdf661da63730560cf1cc168a5703cecc7a7aef8f34fc573ba1bb87764",
+      "k": 4,
+      "manifest_sha256": "f84d375ab1e49ec02f970cee7e47123a10a68272ffcaa039b4071c8b09716526",
+      "week": "2026-03-31"
+    },
+    {
+      "estimate_id": "126bba7dffc827f518808c58744f3d4d82ee5260aacfb695eeaac22143885761",
+      "k": 5,
+      "manifest_sha256": "33b94a97e5eef287a46af2176165e6c467dfd52b76dffd95aee9859a79e158e0",
+      "week": "2026-03-31"
+    },
+    {
+      "estimate_id": "8b396f328cae3f23abc448212b82491c217c8be33564745e3dc9e3ddd97db75c",
+      "k": 4,
+      "manifest_sha256": "8a24b31c9158b75357897bef63677098c944008e036f4b4f8870a80fd69f3375",
+      "week": "2026-04-07"
+    },
+    {
+      "estimate_id": "7dc375a22c87ca809d6992c737fa82b55618d8d6487d9e6be5115c5d08555936",
+      "k": 5,
+      "manifest_sha256": "07b2ea39e1b148b50ce0bffb3fd2dcdbba800367bfc809b53618738870061e45",
+      "week": "2026-04-07"
+    },
+    {
+      "estimate_id": "70fdfa736be64873acb97b6a85ba6e602d2a86b624a55de4340fe190b65bdfd0",
+      "k": 4,
+      "manifest_sha256": "19695353f7fbc6ed6af665778d450da08912406c2298128d226e0a2944db26e6",
+      "week": "2026-04-14"
+    },
+    {
+      "estimate_id": "b3b7cb244405fbc15dc113de43c049671b02c81f870daef0fec45b4c57d2fc8d",
+      "k": 5,
+      "manifest_sha256": "28ebef902715fc36adfed0049fc6d13f8e2a5bea16654f15e1ab84667b149e76",
+      "week": "2026-04-14"
+    },
+    {
+      "estimate_id": "4bda29e27fb1025dc1eb4ef4e9fe35f83e843e0e1e396d5b4e67b0fc15d06c67",
+      "k": 4,
+      "manifest_sha256": "60acdb554e9045e1cb237d7508f9c5089d7521f876489b01ce02c0cd74d3ca78",
+      "week": "2026-04-21"
+    },
+    {
+      "estimate_id": "6bb409771b1ec2673ac1ccd90dd875434ea592dc59eebe1ccc643ecafff47dd5",
+      "k": 5,
+      "manifest_sha256": "5bc21273d7d0a52aed904002309955383dabe068e56de5d3135a9e616200bed6",
+      "week": "2026-04-21"
+    },
+    {
+      "estimate_id": "e591369b354fcdcc3995723b009bf8cb569f1543ffb9fc3315b8d3c030e8c1e2",
+      "k": 4,
+      "manifest_sha256": "eb51bbe089f56959b488c1ea41931b23a595b735770bfbae57392695a9150c00",
+      "week": "2026-04-28"
+    },
+    {
+      "estimate_id": "bb6c0d8be7c83d6d2973dd239c95f5c69f6e412acb90ca7139af70b589dd1a85",
+      "k": 5,
+      "manifest_sha256": "cb010c98409a56b90956ec16e91775726ae500e511e8754c834ea771ad817bb3",
+      "week": "2026-04-28"
+    },
+    {
+      "estimate_id": "cef530059e6263f2b9cabc8686f25047f18ac0ad33d9403dcd3a81650bb1967d",
+      "k": 4,
+      "manifest_sha256": "7ca05bf7028498e8498fc5bd890a5d29700bbca58a335d19c7bd74a4ab963dcd",
+      "week": "2026-05-05"
+    },
+    {
+      "estimate_id": "6d9de4e083bd003252226144bba56ad316d51f2d9799f2424105c70c4392e710",
+      "k": 5,
+      "manifest_sha256": "78604ebf4fd02d7e1bf9caa153321d68ed38f77257d555aa4211ec377ec247df",
+      "week": "2026-05-05"
+    },
+    {
+      "estimate_id": "8443e36827e577486d08de33344c3c9359d1b3c6a2ae0a1e8dfc25336556ea22",
+      "k": 4,
+      "manifest_sha256": "fe5de4298304c10c73e04310bf74e736939289ce44885ea83439d5467575065f",
+      "week": "2026-05-12"
+    },
+    {
+      "estimate_id": "1ceb63ddce990be76c0610a1a7f6dd2c6fcd1f899750e263465787dd06b573cf",
+      "k": 5,
+      "manifest_sha256": "345e904172ead6ecbc3fc538d82a16f18c773e5d811c516ba09eda81f61a3a8e",
+      "week": "2026-05-12"
+    },
+    {
+      "estimate_id": "b312f4913056a82f3d88f1ac6d18094099d8eca61d823216ae52dd45018709df",
+      "k": 4,
+      "manifest_sha256": "13d287ba9ddc14e30d12033dfbeeb7421c419350324d143bf3cb13258ce7f88a",
+      "week": "2026-05-19"
+    },
+    {
+      "estimate_id": "377208de27d7259f6e7b1695881d50d99ea45cc2cf0687034d13a96e55c24345",
+      "k": 5,
+      "manifest_sha256": "c2b0def359719918804ae1c531fe44eae275daf9fc8c67da5abf72ebd01342ee",
+      "week": "2026-05-19"
+    },
+    {
+      "estimate_id": "24c6eef0f9a8610b66ea339c1a9590973beb68678001ebf25f7c40db1b03633d",
+      "k": 4,
+      "manifest_sha256": "86f1fd2545e6dca5fcd85e19c4dcd83befff54bb357d6b221c3d3f7613225b63",
+      "week": "2026-05-26"
+    },
+    {
+      "estimate_id": "4ed854510e886437b9bd2e107d0044cbedb921c9c83cbf8225448a5ab0d893c4",
+      "k": 5,
+      "manifest_sha256": "e056772bd21a3f594c1bc558891f1a1fbe58414f6a74b7f23700710350ad5d57",
+      "week": "2026-05-26"
+    },
+    {
+      "estimate_id": "7eb1f4f5763e9487b50d8999ad6cb466a08d22542bbb33ffd172dce0563d0a1d",
+      "k": 4,
+      "manifest_sha256": "f16aa20165c746b83d811add137b0be9310914848166f06de134195e79101036",
+      "week": "2026-06-02"
+    },
+    {
+      "estimate_id": "21b6292039e094c62425df3b8f0fe2db4cd47917adb58c50cb66d25754f6b208",
+      "k": 5,
+      "manifest_sha256": "d75a57e74ac1657cac0a3e3126d5deb906417cff42205c142d99079dd09122d6",
+      "week": "2026-06-02"
+    },
+    {
+      "estimate_id": "ea8e63c251cd6406804c46c04682f6753be3ac58e0b679677cf2e2446251a488",
+      "k": 4,
+      "manifest_sha256": "108e3cd9ce74f45be01b89b6daba0479c2b50d364dc14997204924b0691f6551",
+      "week": "2026-06-09"
+    },
+    {
+      "estimate_id": "3d5585d5f71233cd2f8db6b6fa090cde339aa0aa093a7fc55ca565a8224792ba",
+      "k": 5,
+      "manifest_sha256": "d0077ea31cb86df2debfa40a3b392c47e15ae6f3a1c476cf95641d2e9aea04b2",
+      "week": "2026-06-09"
+    },
+    {
+      "estimate_id": "804c1be9f3e4b1068bd42dfd3d089b30b4a0e72f2cb07a092b8bbb34f7b88f9b",
+      "k": 4,
+      "manifest_sha256": "4e1c7b31b351f244474558cbe0f5d9439dc5bd60cb7693d55c01791726430b1a",
+      "week": "2026-06-16"
+    },
+    {
+      "estimate_id": "46e65c325a2575f790ebfdd094f920e187dd7e8d75898c19b15c0c0bd310df83",
+      "k": 5,
+      "manifest_sha256": "6b072b36758e70f093304b6345cfb2fb54873bca16bf01693738aa27f10e56c7",
+      "week": "2026-06-16"
+    },
+    {
+      "estimate_id": "d172b257bee3f557f9d84e0f1074c269b84ee5a1abe1d6c9c78b04fccdabff17",
+      "k": 4,
+      "manifest_sha256": "dbd81d243abe785f98f5ef32335cab330cb2a2e1e478dfebf29d3cca3be8d6fb",
+      "week": "2026-06-23"
+    },
+    {
+      "estimate_id": "dac512dabd6e3b89a07957d07301539289899c2e302e3f698858d447673a5eee",
+      "k": 5,
+      "manifest_sha256": "1ccf17e327f544274c031ea24e606a581e58b1950ad292fcda2053196964c7d3",
+      "week": "2026-06-23"
+    },
+    {
+      "estimate_id": "825a4d4623eec54e29706309fb8a4aa1526ebbcc1bd63768b54622415a9ef76f",
+      "k": 4,
+      "manifest_sha256": "28f61af58d5731dc725eef45a2cf6f9e5e48e68d59a35343d0b643bea2a18b13",
+      "week": "2026-06-30"
+    },
+    {
+      "estimate_id": "ce9ea41247ae8b7830405cc8829d3feff3b4f80495794c23c706fb11780e9b73",
+      "k": 5,
+      "manifest_sha256": "dcc5446bdfabf1528526dd8ee8176a54587aa968344f21e41e04c664c3808a98",
+      "week": "2026-06-30"
+    },
+    {
+      "estimate_id": "ab79ccbeed8ca9554ee1341128c1224d6e1d96fbdd5f8b918de4b3709d3fea7d",
+      "k": 4,
+      "manifest_sha256": "b898a1f7a036f777bf480821889e51cdcb78a16c0294901f69d2253985a50688",
+      "week": "2026-07-07"
+    },
+    {
+      "estimate_id": "36d771f847aece879ccc424e146796356083a22c09c9a63010866d4cb7c548e9",
+      "k": 5,
+      "manifest_sha256": "afc0a12071c1374b6c2f14660f0f264833f3aa65bd3b5d6b313e11f8b3496e04",
+      "week": "2026-07-07"
+    },
+    {
+      "estimate_id": "97d46248339be19f19646a97044847983f8594e483afe6ff8b959bb5bca7f421",
+      "k": 4,
+      "manifest_sha256": "14470e87f52537667f7f3e552315144786650aaad2b7bbd9ad48de3d551b89ff",
+      "week": "2026-07-14"
+    },
+    {
+      "estimate_id": "98d3224eb6c86430bf327be4994d4fd1de80dfb890369d4047653bf137c860a1",
+      "k": 5,
+      "manifest_sha256": "d43c6200ddcb74ae839021631fbf5a6898c60162ad7d863d8836c72eeff8df37",
+      "week": "2026-07-14"
+    },
+    {
+      "estimate_id": "abd5b9ec665a7c48460d5fc66355ff616e8733a1a2d4b83b4eab1c5516c586fa",
+      "k": 4,
+      "manifest_sha256": "60e74679eb7db08a7f54b67e2029a6a1929348a3086269757f6f9b0022227f40",
+      "week": "2026-07-21"
+    },
+    {
+      "estimate_id": "61c3f083daaaf4ad85b1aa0af25003f63b366b5cf8ff74d7f38df060440ce526",
+      "k": 5,
+      "manifest_sha256": "c983e33d16d97345f1cc9793c45cbe88de5dc6b4f73aac4eb38299a40bdaa53b",
+      "week": "2026-07-21"
+    },
+    {
+      "estimate_id": "25f4b718506a82e080c2a3db7008a65246094f693d963969c133fef7ab30f58e",
+      "k": 4,
+      "manifest_sha256": "0d24a25fd23e1b482ba1b411b958ba06663150eead7e90e11acc877dc3385e19",
+      "week": "2026-07-28"
+    },
+    {
+      "estimate_id": "711db9c6a268637bf740f57c4d0ed4982378725d9ab321884cb917f3f01238d8",
+      "k": 5,
+      "manifest_sha256": "787846a65118db121defceb6278776d2b851c5f4b965b54d58236005f38706bb",
+      "week": "2026-07-28"
+    },
+    {
+      "estimate_id": "979949dec64502acd946b180ef4d5291a2e05aad70dab25627a4fa242af0ae2c",
+      "k": 4,
+      "manifest_sha256": "2bb67fb887fbdca4d3308c440dd56b3d68184c8178ca917499c14880ad115051",
+      "week": "2026-08-04"
+    },
+    {
+      "estimate_id": "fd07a4a514e78b7c45e5147806befaa26959e9cc9cb09174441d1e136748ae71",
+      "k": 5,
+      "manifest_sha256": "f21299fa842d60dad3334c3298ba8b0762c91c34ef4f573e7408ce1e6d9a7285",
+      "week": "2026-08-04"
+    },
+    {
+      "estimate_id": "59225b4f7e7d3d0b7c851c940f074aa9a030c0af53a867c686abce5885517676",
+      "k": 4,
+      "manifest_sha256": "4eb110247328d3d7c085810bcea27d3d9e298f3619144f451a19d30dcc3d00d7",
+      "week": "2026-08-11"
+    },
+    {
+      "estimate_id": "1b8d3b66925ede241b4b884b630af6a02fbf2fc9e2608573a0e01923d17e19dd",
+      "k": 5,
+      "manifest_sha256": "000ae056b6ec1a40819b4d730f86cba42c62e3b53656e983c42584597327ed13",
+      "week": "2026-08-11"
+    },
+    {
+      "estimate_id": "532aebaf584cbe7fc401eaaeb1e52abece351ae0b6c7bfe16f0595ce20dac88c",
+      "k": 4,
+      "manifest_sha256": "7b67d9cc9c67d6bdf8ad63ae41fb8663a81cf2f5f3294eab587654f1d73183ac",
+      "week": "2026-08-18"
+    },
+    {
+      "estimate_id": "437bd12cbbabf73c6a228af4c72d8cd7f31e501161797f8dc9fdd052083270fb",
+      "k": 5,
+      "manifest_sha256": "73f276a4f3513b709918ec7a0f635583473bc200e1da5a891a7c784e0872a977",
+      "week": "2026-08-18"
+    },
+    {
+      "estimate_id": "667fa3d74be699bc3514bd96144154cd5c894b711af4c2641ae61d464487a833",
+      "k": 4,
+      "manifest_sha256": "9a58ad1a412f6c7419da9d9e3bd74ff6b949ded4ec646655f2d95cf383a96a09",
+      "week": "2026-08-25"
+    },
+    {
+      "estimate_id": "7920ebcf446eb3d2dfcaec5aaf25c6e3191cb79045eb2d5bd43242aa1b62fa52",
+      "k": 5,
+      "manifest_sha256": "9c1dfd860353004fc7b126bb4fcbc79d83d202d81b143c039a141abce9291098",
+      "week": "2026-08-25"
+    },
+    {
+      "estimate_id": "1e105ed041827ab6b14db658aad47db735022c448642908655f8f7dbc39218d3",
+      "k": 4,
+      "manifest_sha256": "070622acab33593ce372ab15da411387b30c030383d3f463c992c3ea2039e88d",
+      "week": "2026-09-01"
+    },
+    {
+      "estimate_id": "6207aeda37571b39c5b078eeb57e4098ad1a78355dca4e210264ec445bbf3df6",
+      "k": 5,
+      "manifest_sha256": "5455220098b4df7ea83abbac6bb33f45e8bf6ed5279a21f0d7e792df12473fd1",
+      "week": "2026-09-01"
+    },
+    {
+      "estimate_id": "5610640c959e2f19598c564eb033a6a23b3b165d031265123b378afd5b41a424",
+      "k": 4,
+      "manifest_sha256": "e702507f966b3c567a0e8ae3e563ac415ccecd76658ef73b7517592647489619",
+      "week": "2026-09-08"
+    },
+    {
+      "estimate_id": "77297185475111b38bcb783d095af4e98ffced391b1b56d61db8846cdf2aa790",
+      "k": 5,
+      "manifest_sha256": "28a5f3d9506e0516bb275d363551178cbb2698e790b2b4fd8376825725e8bc83",
+      "week": "2026-09-08"
+    },
+    {
+      "estimate_id": "c37209d9a649f88f5ea57264cd4c2ba284216084bd1cb2ac3f20b94473058184",
+      "k": 4,
+      "manifest_sha256": "a373401d88b96d464eb2ddfdd2b447eeae5ea0e0c971742efbddcada6097213d",
+      "week": "2026-09-15"
+    },
+    {
+      "estimate_id": "847d50205e46a9701dbfe2f267043f1413b6c366e05c3969c71bf825fbd18047",
+      "k": 5,
+      "manifest_sha256": "f536a9d4fe1fc443843e8ae10a41826e443f072b382d276cbc551b776f04615f",
+      "week": "2026-09-15"
+    },
+    {
+      "estimate_id": "dcaf0ba3a35e9efd2833abe0b53a2b84bbc78264969abe8f74b4c64673407608",
+      "k": 4,
+      "manifest_sha256": "c690aed8b8c2dadf10eebee9552a5e79535a87b8ab1bbbd3f97643330617abc2",
+      "week": "2026-09-22"
+    },
+    {
+      "estimate_id": "9216eb3cb1a35ced7b75884c93d2a0fd58e5d8cc78cd9a21bde2c8028273434e",
+      "k": 5,
+      "manifest_sha256": "5edb5d6f7242954bf085fcfa58ec4ba5cd862db14b361a4a1f71e60ab9129397",
+      "week": "2026-09-22"
+    },
+    {
+      "estimate_id": "0396e65496202882e42e1388e44f48a078d2e1ed8f125f0f316f4273d2933961",
+      "k": 4,
+      "manifest_sha256": "49807993865a2a54dacabf6bd649bd4b8ede1e5fe856e70cfdc8316196489bac",
+      "week": "2026-09-29"
+    },
+    {
+      "estimate_id": "1a88992329ee33b957d892900155e72d15d0940097471b7673418a731280aede",
+      "k": 5,
+      "manifest_sha256": "bcf38285416ffad11b73f0b5005d3c245a64a60b25831c2b41c3417113c463ab",
+      "week": "2026-09-29"
+    },
+    {
+      "estimate_id": "0d377d85cf98edb3ee485d1a1001f7c769409381cd6a0bf0ddb28efca93e7096",
+      "k": 4,
+      "manifest_sha256": "cae5b5d1ddc0146265de7a1b0c4617f72b8f844c1f53da29a72f22826d7c8fe0",
+      "week": "2026-10-06"
+    },
+    {
+      "estimate_id": "4cbb662d753b0b7587ba8191bac57ddc93562735744f7b406de63befc9caefe0",
+      "k": 5,
+      "manifest_sha256": "785979647af0ecad72e49d60b3493a336fadf7de0a740ecd2b3f04b2d94c1897",
+      "week": "2026-10-06"
+    },
+    {
+      "estimate_id": "b9a8d1b43e8fbd8bf905b6c105050a0fe75b88d684fa569440834b4ca67f51c9",
+      "k": 4,
+      "manifest_sha256": "b23c373debf6b71450b248b5a52dd3c7a1a66b1f65accdec83583823e261d70f",
+      "week": "2026-10-13"
+    },
+    {
+      "estimate_id": "785061bbc6ae5d62515236c46a93d34a3777accd3b01449aff9777f084f8574a",
+      "k": 5,
+      "manifest_sha256": "4ae7bc61b7c98182e00abaa7bc8a11cf33e32b93de4053e557596f088e938001",
+      "week": "2026-10-13"
+    },
+    {
+      "estimate_id": "5840c82738df9e0bdf41af3e8472f22fb02da88c6ac380784a91cf74e7f212ea",
+      "k": 4,
+      "manifest_sha256": "1bb0a13f655003caafd8056699b3dc2f87712353af010722e35561edac9d55c9",
+      "week": "2026-10-20"
+    },
+    {
+      "estimate_id": "2eb3621b87283ce05237e1cb11dff175893c0600d0dd050f60227c60d6384b11",
+      "k": 5,
+      "manifest_sha256": "8da3506df70da6aa9b913b4aff78a95e67191a46481f3cb9de5951627d703965",
+      "week": "2026-10-20"
+    },
+    {
+      "estimate_id": "42c70674541322582ad5f66cb4afd9f822fe52db1dfff66b4b6f29833b15cb24",
+      "k": 4,
+      "manifest_sha256": "ae676970ed6c75048c1882165129a2f96887b89955340e32feec852c8d370895",
+      "week": "2026-10-27"
+    },
+    {
+      "estimate_id": "ea41c1a317aae4633ce9f55f85a3dd99f03b919cb256e78483ec77018f44ca86",
+      "k": 5,
+      "manifest_sha256": "3ca1fe85f4263f593fb6c8c61478942893b73432e7b447e87bb0bb427cffe57b",
+      "week": "2026-10-27"
+    },
+    {
+      "estimate_id": "0e7bcca4eeed074c356168c142546734d7e836d49d419cefe2874c3e3d106bc4",
+      "k": 4,
+      "manifest_sha256": "5ba580fb0bcb43ac93dbe0a0d5d0ce1ccae1b709390204df120e4f3b459b4875",
+      "week": "2026-11-03"
+    },
+    {
+      "estimate_id": "e6bc689b949062324b601f2b5d545d99e958282e85a7391703cfef89ab31833d",
+      "k": 5,
+      "manifest_sha256": "f21c3705fc9b8db48550254d5e99e946d3f788d2b560e0e2456d9ea2bbc5b1ac",
+      "week": "2026-11-03"
+    },
+    {
+      "estimate_id": "9b3305b417ad3534e97eba7ff7fe9d80520f7df652f32e080239ef27a723b7dc",
+      "k": 4,
+      "manifest_sha256": "e35fe1cfbef651f82b10642c51051c1be04a642504c7f5d914cf5df2b2496d35",
+      "week": "2026-11-10"
+    },
+    {
+      "estimate_id": "b2efb7522c4b841cd5381a3fb24cea034f0a3bad1de60c6e9ebf9cb889f45372",
+      "k": 5,
+      "manifest_sha256": "ad30c0991c1ea583261dd9037e5764f9161ec5a9805eb94da33fd088420e932c",
+      "week": "2026-11-10"
+    },
+    {
+      "estimate_id": "a5e523c9d4a4988a42b049d65d5e164eff0b845c16879489249996a325590401",
+      "k": 4,
+      "manifest_sha256": "5b86dd038c70bc683aa5b1882cfb970945420c4cb2505536ccfbb0dfc897668d",
+      "week": "2026-11-17"
+    },
+    {
+      "estimate_id": "bac7ed2c95a6b1dca104bba573eeb2b60a6468c48b6d5ce4e7ca314c0585a7bd",
+      "k": 5,
+      "manifest_sha256": "30bb237d5accc72ec88cf12c78b032b784c766fa7a3b4cb34fb6b3903d474802",
+      "week": "2026-11-17"
+    },
+    {
+      "estimate_id": "9a744f0bfcadc91a8f6f5616b88d6b746125e8066d23727bcad4332d4c802140",
+      "k": 4,
+      "manifest_sha256": "0e426502f2dd78822807461ebd974083da440230ce029641428c8abdb268cf29",
+      "week": "2026-11-24"
+    },
+    {
+      "estimate_id": "d33e83997d45184a76dd8995c17752fd0535f249f4660b828e572ab28e809859",
+      "k": 5,
+      "manifest_sha256": "0adb668e32436deccf2c28a9c2ca503ffd341a4d4368b7b0592063c425a94cb9",
+      "week": "2026-11-24"
+    }
+  ],
+  "periods": [
+    {
+      "end": "2024-12-31",
+      "id": "2024",
+      "start": "2024-01-02"
+    },
+    {
+      "end": "2025-12-30",
+      "id": "2025",
+      "start": "2025-01-07"
+    },
+    {
+      "end": "2026-11-24",
+      "id": "2026_through_nov24",
+      "start": "2026-01-06"
+    }
+  ],
+  "review_floors": {
+    "all_state_match_rate": 0.9,
+    "date_coverage": 1.0,
+    "selected_state_match_rate": 0.9
+  },
+  "schema_version": "regime-identity-replay-input.v1"
+}
