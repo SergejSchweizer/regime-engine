@@ -197,6 +197,7 @@ Policy-aware skip, retry, pairing and receipt recovery are implemented. Both sch
 - [x] Document weekly per-K mapping coverage, selected-label coverage, unresolved counts and drift review; the repository operator is the maintainer and reviewer. Introduce later epochs under new policy IDs and future cutoffs without rewriting prior identities.
 - [x] Document prospective labeling, separately authorized retrospective enrichment, retrospective source vintages, schema and recovery. Historical payloads remain unchanged.
 - [x] Configure both production cron environments with `REGIME_IDENTITY_POLICY_PATH=/home/dev_engine/regime-engine/data/regime_identity_policy_v1.json`.
+- [x] On 2026-11-29, verify that the latest closed Tuesday (2026-11-24) has no effective identity epoch and its active K4/K5 PostgreSQL pair matches checksum-verified Gold.
 - [ ] Verify the first eligible production K4/K5 pair, permissions and summary payloads after it runs; that production run has not occurred yet.
 
 ## 7. Acceptance
