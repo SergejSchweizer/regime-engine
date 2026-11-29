@@ -70,7 +70,7 @@ The prepared RE018 policy is `data/regime_identity_policy_v1.json`, verified by 
 
 The mapping is stored in the optional `payload.state_identity.states` array in original local state order (`state_0` through `state_3` for K4 and `state_0` through `state_4` for K5). Inference, transition, and forecast arrays continue to use their original local indices. `latest_selected_local_state_id`, `latest_selected_stable_id`, and `latest_selected_label` identify the latest filtered-probability winner. An ambiguous, unmatched, or not-yet-effective identity has null stable ID and label. Matching status and distance describe identity evidence; `latest_filtered_probability` is the separate HMM probability and does not establish identity confidence. Legacy summaries without `state_identity` remain readable. Policy resolution uses the estimate cutoff, so later policies and reference estimates cannot label earlier cutoffs.
 
-The candidate's effective cutoff is **2026-12-02 00:00 UTC** for the **2026-12-01 estimate**. The existing Tuesday jobs on December 1 process the November 24 estimate; the first regular scheduled pair that can process December 1 is **December 8** at 17:00/17:01 Europe/Amsterdam. The candidate uses the technically reviewed 2023-11-28 references; the user selected the 2023-11-28 K5 reference. Retrospective replay gives K4 152/152 selected-state matches; K5 gives 42/47 (89.36%) in 2026 and 6/8 (75%) in the latest eight weeks, below the illustrative 90% review floor. These are retrospective current-snapshot results, not a guarantee of prospective coverage. The production cron environment is not yet configured; activation and the first production eligible run remain pending.
+The candidate's effective cutoff is **2026-12-02 00:00 UTC** for the **2026-12-01 estimate**. The existing Tuesday jobs on December 1 process the November 24 estimate; the first regular scheduled pair that can process December 1 is **December 8** at 17:00/17:01 Europe/Amsterdam. The candidate uses the technically reviewed 2023-11-28 references; the user selected the 2023-11-28 K5 reference. Retrospective replay gives K4 152/152 selected-state matches; K5 gives 42/47 (89.36%) in 2026 and 6/8 (75%) in the latest eight weeks, below the illustrative 90% review floor. These are retrospective current-snapshot results, not a guarantee of prospective coverage. The production cron environment is configured for this policy; the first eligible production pair has not yet run.
 
 Historical estimates keep their then-effective identity or lack of identity. The estimate cutoff still excludes observations after Tuesday 23:59:59.999999 UTC, but the source retains revised current values and generated availability timestamps, so historical estimates remain `retrospective_current_snapshot`, not true historical vintages. No weekly plots are generated. K4 and K5 publication remains one PostgreSQL transaction per cutoff; a failure in either member rolls back both active summaries. To roll back policy activation, remove `REGIME_IDENTITY_POLICY_PATH` from both cron environments. This affects subsequent processing only; do not alter historical payloads. Keep the policy and referenced Gold artifacts for recovery.
 
@@ -153,7 +153,7 @@ The database contains no archived state-row tables. Active payloads omit `estima
 
 ## Schedule and logs
 
-The active crontab runs Tuesdays in `Europe/Amsterdam`, with K4 scheduled at 17:00 and K5 at 17:01. Both use the repository `.venv`, `--cpus auto`, and `--compute_missing_only`; the shared blocking compute lock keeps their work sequential. The policy environment assignment shown here is prepared for the pending rollout and is not yet installed:
+The active crontab runs Tuesdays in `Europe/Amsterdam`, with K4 scheduled at 17:00 and K5 at 17:01. Both use the repository `.venv`, `--cpus auto`, and `--compute_missing_only`; the shared blocking compute lock keeps their work sequential. Both jobs inherit the configured policy environment assignment:
 
 ```cron
 CRON_TZ=Europe/Amsterdam
@@ -170,7 +170,7 @@ REGIME_IDENTITY_POLICY_PATH=/home/dev_engine/regime-engine/data/regime_identity_
 
 Each job checks the latest fully closed Tuesday and skips only when the active K4/K5 date pair verifies against Gold; otherwise the complete pair is fitted/published transactionally.
 
-The identity policy environment entry above is the prepared rollout configuration; it has not yet been installed in the production cron environment. The main agent must configure both entries together before the December 1 estimate can receive labels. Cron still runs on December 1 for the November 24 estimate; December 8 is the first scheduled processing of the December 1 estimate. Do not report production activation or a successful first eligible production pair until that run has completed and been checked.
+The identity policy environment entry is installed for both jobs. Cron still runs on December 1 for the November 24 estimate; December 8 is the first scheduled processing of the December 1 estimate. The first eligible production pair must be checked after it runs.
 
 The development test suite enforces at least 85% statement coverage with `pytest-cov`.
 

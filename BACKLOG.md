@@ -1,6 +1,6 @@
 # Regime Engine — Compute-Only Backlog
 
-Status: RE-001 through RE-011 are deployed; implementation, acceptance tests, full Tuesday backfill, and PostgreSQL/Gold population audits are complete. Sequential K4/K5 cron entries are active. RE-012 and RE-014 through RE-017 infrastructure are implemented, and the RE-018 rollout rehearsal passed. The candidate policy and labels are technically reviewed, with the user's selection of K5's 2023-11-28 anchor. Production cron configuration and the first eligible production pair remain pending; do not claim production activation or first-run acceptance.
+Status: RE-001 through RE-011 are deployed; implementation, acceptance tests, full Tuesday backfill, and PostgreSQL/Gold population audits are complete. Sequential K4/K5 cron entries are active. RE-012 and RE-014 through RE-017 infrastructure are implemented, and the RE-018 rollout rehearsal passed. The candidate policy and labels are technically reviewed, with the user's selection of K5's 2023-11-28 anchor. The reviewed policy is configured in both production cron jobs. The first eligible production pair has not yet run.
 Scope: point-in-time estimates for every Tuesday starting 2010-01-05, K=4 and K=5 with fixed local feature lists, expanding windows ending at each `available_at` cutoff, Gold medallion persistence, and PostgreSQL publication. There is no model evaluation, holdout/OOS split, feature selection, model ranking, or image generation.
 
 ## 1. Target behavior
@@ -125,17 +125,17 @@ Candidate labels for the 2026-11-24 local states: K4: state 0 `Mid USD+`, state 
 
 The matcher accepts pair-specific roundoff up to eight float64 epsilons times the geometric mean of feature variances, while retaining the relative tolerance and positive-definite checks. The verified 2024-01-09 comparison and both adjacent weeks pass without changing Gold data.
 
-### RE-013 — PR: Versioned reference and label policy — infrastructure implemented; candidate technically reviewed
+### RE-013 — PR: Versioned reference and label policy — implemented; policy configured
 
 **Depends on:** RE-012. Define an immutable, checksum-verified local policy and validated reference per K and epoch: reference estimate/manifest digest, ordered feature tuple and hash, reference cutoff, approval/availability timestamp, effective cutoff, matching thresholds, stable IDs, short English labels, and reviewable feature-profile evidence.
 
 **Acceptance:**
 
-- [ ] Reject invalid hashes, wrong K or feature tuple, duplicate IDs or labels within a policy, missing fields, and a reference or approval unavailable before activation. K4 and K5 IDs cannot collide in meaning.
-- [ ] Resolve the applicable version by cutoff; pre-activation cutoffs have no stable identity. Adding a later policy does not change the earlier policy or its effective digest.
-- [ ] Labels describe measured features and do not imply bull/bear ETF returns without separate evidence. Document anchor selection, review, activation and version changes; label examples above remain provisional until reviewed.
+- [x] Reject invalid hashes, wrong K or feature tuple, duplicate IDs or labels within a policy, missing fields, and a reference or approval unavailable before activation. K4 and K5 IDs cannot collide in meaning.
+- [x] Resolve the applicable version by cutoff; pre-activation cutoffs have no stable identity. Adding a later policy does not change the earlier policy or its effective digest.
+- [x] Labels describe measured features and do not imply bull/bear ETF returns without separate evidence. Document anchor selection, review, activation and version changes; label examples above remain provisional until reviewed.
 
-Policy loading, validation, reference verification and review guidance are implemented. The reviewed reference epochs and their activation remain pending the forward replay and rollout.
+Policy loading, validation, reference verification and review guidance are implemented. Both reviewed reference epochs are configured for the scheduled jobs, effective from the 2026-12-01 estimate.
 
 ### RE-014 — PR: Deterministic identity mapping — implemented
 
@@ -150,7 +150,7 @@ Policy loading, validation, reference verification and review guidance are imple
 
 The mapper applies pinned per-epoch thresholds and preserves local indices. Review covered ambiguous assignments, cutoff validation, and exact assignment losses at extreme thresholds.
 
-### RE-015 — PR: Forward replay and anchor selection report — implemented; broader review pending
+### RE-015 — PR: Forward replay and anchor selection report — implemented
 
 **Depends on:** RE-012 through RE-014. Provide a read-only, reproducible analysis of candidate references using saved weekly estimates and only references and policies available before each evaluated cutoff. Compare anchor choices independently per K; use current historical snapshots with their retrospective vintage disclosure. Produce numeric tables and a concise report, without creating weekly plots or changing production.
 
@@ -161,9 +161,9 @@ The mapper applies pinned per-epoch thresholds and preserves local indices. Revi
 - [x] Show how proposed labels correspond to measured feature profiles; do not assert ETF returns or causal interpretation from these features. Document suggested anchor epochs, thresholds and minimum coverage for review rather than silently approving them.
 - [x] Historical weekly signals use each week's own estimate, never earlier observations reclassified by a later fit; no future policy/reference leaks into a cutoff. Report that current source vintages do not reconstruct past revisions.
 
-The prepared candidate pins the technically reviewed 2023-11-28 references. The replay reports K4 selected-state matches of 152/152; K5 has 42/47 (89.36%) in 2026 and 6/8 (75%) in the latest eight weeks, below the illustrative 90% floor. The user selected the 2023-11-28 K5 anchor; this does not make the evidence a production coverage guarantee. The policy's effective cutoff is 2026-12-02 00:00 UTC for the 2026-12-01 estimate. The user selected the K5 reference; production activation remains pending cron configuration.
+The prepared candidate pins the technically reviewed 2023-11-28 references. The replay reports K4 selected-state matches of 152/152; K5 has 42/47 (89.36%) in 2026 and 6/8 (75%) in the latest eight weeks, below the illustrative 90% floor. The user selected the 2023-11-28 K5 anchor; this does not make the evidence a production coverage guarantee. The policy's effective cutoff is 2026-12-02 00:00 UTC for the 2026-12-01 estimate. The selected policy has been configured in cron; future match coverage remains to be observed.
 
-### RE-016 — PR: Persist state identity in Gold and PostgreSQL — implemented; activation pending
+### RE-016 — PR: Persist state identity in Gold and PostgreSQL — implemented; first eligible run pending
 
 **Depends on:** RE-013 and RE-014. Add a versioned `state_identity` object to the single Gold summary and PostgreSQL JSONB payload. Preserve local state arrays and expose, per local state, stable ID, English label, status, distance/reason, reference and effective policy provenance; expose selected stable ID/label separately. Provide an unambiguous mapping for inference, transition and forecast arrays.
 
@@ -173,9 +173,9 @@ The prepared candidate pins the technically reviewed 2023-11-28 references. The 
 - [x] Legacy summaries remain readable without the new field; inference hashes and existing local indices, observation arrays, and matrix meanings do not change. No state record rows or extra PostgreSQL tables are created.
 - [x] PostgreSQL and Gold expose equivalent identity data and the pair remains atomic; preserve the existing date key, generated local integer IDs, database privileges and retry behavior.
 
-Identity persistence and strict verified-reference handling are implemented. The prepared policy supplies the reviewed labels prospectively; production labeling remains inactive until both cron environments are configured.
+Identity persistence and strict verified-reference handling are implemented. The configured policy supplies reviewed labels prospectively; the first eligible production pair remains pending.
 
-### RE-017 — PR: Orchestration, retry and identity-aware scheduling — implemented; activation pending
+### RE-017 — PR: Orchestration, retry and identity-aware scheduling — implemented and configured
 
 **Depends on:** RE-013, RE-014 and RE-016. Integrate the effective policy into compute, estimate and paired-run identity, Gold reuse, publication, and `--compute_missing_only`; retain existing sequential Tuesday cron commands and CPU limits.
 
@@ -185,9 +185,9 @@ Identity persistence and strict verified-reference handling are implemented. The
 - [x] Test K4/K5 in both execution orders, interrupted Gold-only retry, database outage and paired rollback, concurrent execution, and out-of-order backfill. Future inputs and future policies cannot change an earlier cutoff's selected policy or mapping.
 - [x] DEBUG logs capture policy selection, match outcomes and errors without credentials; no images, OOS evaluation or extra state records are created by weekly jobs.
 
-Policy-aware skip, retry, pairing and receipt recovery are implemented. The installed cron commands remain unchanged and do not yet set `REGIME_IDENTITY_POLICY_PATH`; activation awaits the main agent's paired cron configuration. The scheduled December 1 jobs will still process November 24. December 8 is the first regular scheduled pair for the December 1 estimate.
+Policy-aware skip, retry, pairing and receipt recovery are implemented. Both scheduled jobs inherit the configured `REGIME_IDENTITY_POLICY_PATH`. The scheduled December 1 jobs will still process November 24. December 8 is the first regular scheduled pair for the December 1 estimate.
 
-### RE-018 — PR: Reviewed rollout and operational documentation — prepared; production activation pending
+### RE-018 — PR: Reviewed rollout and operational documentation — configured; first eligible run pending
 
 **Depends on:** RE-015 through RE-017. Document the selected reference epochs, reviewed English labels, thresholds, coverage evidence, known limitations, and response to drift. Deploy prospectively only after replay and integration acceptance; maintain README as a sidecar reflecting deployed behavior.
 
@@ -196,7 +196,8 @@ Policy-aware skip, retry, pairing and receipt recovery are implemented. The inst
 - [x] Rehearse end to end on isolated Gold/PostgreSQL data, with paired rollback, legacy-reader compatibility, permissions, cron command inspection and summary payload verification.
 - [x] Document weekly per-K mapping coverage, selected-label coverage, unresolved counts and drift review; the repository operator is the maintainer and reviewer. Introduce later epochs under new policy IDs and future cutoffs without rewriting prior identities.
 - [x] Document prospective labeling, separately authorized retrospective enrichment, retrospective source vintages, schema and recovery. Historical payloads remain unchanged.
-- [ ] Configure both production cron environments with `REGIME_IDENTITY_POLICY_PATH=/home/dev_engine/regime-engine/data/regime_identity_policy_v1.json` and verify the first eligible production K4/K5 pair, permissions and summary payloads. This step is pending the main agent; the production first run has not occurred.
+- [x] Configure both production cron environments with `REGIME_IDENTITY_POLICY_PATH=/home/dev_engine/regime-engine/data/regime_identity_policy_v1.json`.
+- [ ] Verify the first eligible production K4/K5 pair, permissions and summary payloads after it runs; that production run has not occurred yet.
 
 ## 7. Acceptance
 
