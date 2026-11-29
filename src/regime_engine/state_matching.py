@@ -236,10 +236,12 @@ def _maximum_gain(
     gains: np.ndarray,
     current_ids: Sequence[int],
     reference_ids: Sequence[int],
+    *,
+    forced_gain: float = 0.0,
 ) -> float:
     """Return optimal eligible-edge gain with an unmatched dummy per current row."""
     if not current_ids:
-        return 0.0
+        return forced_gain
     n_current = len(current_ids)
     n_reference = len(reference_ids)
     selected_gains = gains[np.ix_(current_ids, reference_ids)]
@@ -248,7 +250,115 @@ def _maximum_gain(
         assignment_gains[:, :n_reference] = np.where(selected_gains > 0.0, selected_gains, -np.inf)
     assignment_gains[:, n_reference:] = 0.0
     rows, columns = linear_sum_assignment(assignment_gains, maximize=True)
-    return float(assignment_gains[rows, columns].sum())
+    return math.fsum([forced_gain, *assignment_gains[rows, columns]])
+
+
+def _maximum_exact_gain(
+    gains: list[list[int]],
+    current_ids: Sequence[int],
+    reference_ids: Sequence[int],
+    *,
+    forced_gain: int = 0,
+) -> int:
+    """Use integer arithmetic in the shortest augmenting path assignment algorithm."""
+    n_current, n_reference = len(current_ids), len(reference_ids)
+    # There are always at least as many columns as rows. Completing a partial
+    # assignment with zero-gain edges preserves its score.
+    row_potential = [0] * (n_current + 1)
+    column_potential = [0] * (n_reference + 1)
+    assigned_row = [0] * (n_reference + 1)
+    predecessor = [0] * (n_reference + 1)
+
+    for row in range(1, n_current + 1):
+        assigned_row[0] = row
+        visited = [False] * (n_reference + 1)
+        slack: list[int | None] = [None] * (n_reference + 1)
+        column = 0
+        while True:
+            visited[column] = True
+            active_row = assigned_row[column]
+            active_gains = gains[current_ids[active_row - 1]]
+            step = None
+            next_column = 0
+            for candidate, reference_id in enumerate(reference_ids, start=1):
+                if visited[candidate]:
+                    continue
+                reduced_cost = (
+                    -active_gains[reference_id]
+                    - row_potential[active_row]
+                    - column_potential[candidate]
+                )
+                candidate_slack = slack[candidate]
+                if candidate_slack is None or reduced_cost < candidate_slack:
+                    candidate_slack = reduced_cost
+                    slack[candidate] = candidate_slack
+                    predecessor[candidate] = column
+                if step is None or candidate_slack < step:
+                    step = candidate_slack
+                    next_column = candidate
+
+            assert step is not None
+            for candidate, seen in enumerate(visited):
+                if seen:
+                    row_potential[assigned_row[candidate]] += step
+                    column_potential[candidate] -= step
+                elif slack[candidate] is not None:
+                    slack[candidate] -= step
+            column = next_column
+            if not assigned_row[column]:
+                break
+
+        while column:
+            previous = predecessor[column]
+            assigned_row[column] = assigned_row[previous]
+            column = previous
+
+    return forced_gain + sum(
+        gains[current_ids[row - 1]][reference_id]
+        for row, reference_id in zip(assigned_row[1:], reference_ids, strict=True)
+        if row
+    )
+
+
+def _plausible_assignments(
+    distances: np.ndarray, threshold: float, margin: float
+) -> tuple[list[list[bool]], list[bool]]:
+    all_current = list(range(distances.shape[0]))
+    all_reference = list(range(distances.shape[1]))
+    if threshold == _DISTANCE_THRESHOLD and margin == _PLAUSIBILITY_LOSS:
+        gains = np.maximum(threshold - distances, 0.0)
+        maximum_gain = _maximum_gain
+        optimum = maximum_gain(gains, all_current, all_reference)
+        # Preserve the diagnostic's one-ULP allowance at the inclusive boundary.
+        minimum_gain = optimum - margin - math.ulp(max(optimum, threshold))
+    else:
+        # Binary64 ratios have power-of-two denominators. Use a common unit
+        # before subtracting distances so large thresholds cannot erase them.
+        rows = distances.tolist()
+        values = {d for row in rows for d in row if d < threshold}
+        values.update((threshold, margin))
+        ratios = {value: value.as_integer_ratio() for value in values}
+        denominator = max(denominator for _, denominator in ratios.values())
+        units = {value: num * (denominator // den) for value, (num, den) in ratios.items()}
+        gains = [[units[threshold] - units[d] if d < threshold else 0 for d in row] for row in rows]
+        maximum_gain = _maximum_exact_gain
+        minimum_gain = maximum_gain(gains, all_current, all_reference) - units[margin]
+
+    plausible_edges = [[False] * len(all_reference) for _ in all_current]
+    unmatched_plausible = [False] * len(all_current)
+    for current_id in all_current:
+        remaining_current = [item for item in all_current if item != current_id]
+        forced_unmatched_gain = maximum_gain(gains, remaining_current, all_reference)
+        unmatched_plausible[current_id] = forced_unmatched_gain >= minimum_gain
+        for reference_id, forced_gain in enumerate(gains[current_id]):
+            if forced_gain <= 0:
+                continue
+            remaining_reference = [item for item in all_reference if item != reference_id]
+            constrained_gain = maximum_gain(
+                gains, remaining_current, remaining_reference, forced_gain=forced_gain
+            )
+            plausible_edges[current_id][reference_id] = bool(constrained_gain >= minimum_gain)
+    return plausible_edges, unmatched_plausible
 
 
 def _json_safe(value: Any, label: str) -> Any:
@@ -272,13 +382,35 @@ def _json_safe(value: Any, label: str) -> Any:
     raise ValueError(f"{label} metadata must contain JSON-compatible values")
 
 
-def compare_summaries(current: dict[str, Any], reference: dict[str, Any]) -> dict[str, Any]:
+def compare_summaries(
+    current: Mapping[str, Any],
+    reference: Mapping[str, Any],
+    *,
+    distance_threshold: float = _DISTANCE_THRESHOLD,
+    ambiguity_margin: float = _PLAUSIBILITY_LOSS,
+) -> dict[str, Any]:
     """Compare two medallion summaries and infer plausible one-to-one state matches.
 
     State IDs are zero-based array indices local to the two estimates. Each
     current state lists a candidate for every reference state in index order.
     A distance beyond the floating-point range is serialized as null.
+    Eligibility uses a strict distance cutoff. The ambiguity margin is the
+    inclusive loss in global assignment gain allowed for a plausible outcome.
     """
+    if any(
+        isinstance(value, bool) or not isinstance(value, (int, float))
+        for value in (distance_threshold, ambiguity_margin)
+    ):
+        raise ValueError("distance_threshold and ambiguity_margin must be finite numbers")
+    try:
+        distance_threshold = float(distance_threshold)
+        ambiguity_margin = float(ambiguity_margin)
+    except OverflowError as exc:
+        raise ValueError("distance_threshold and ambiguity_margin must be finite numbers") from exc
+    if not 0.0 < distance_threshold < math.inf:
+        raise ValueError("distance_threshold must be finite and positive")
+    if not 0.0 <= ambiguity_margin < math.inf:
+        raise ValueError("ambiguity_margin must be finite and nonnegative")
     if not isinstance(current, Mapping) or not isinstance(reference, Mapping):
         raise ValueError("current and reference must be model summary mappings")
     (
@@ -307,7 +439,6 @@ def compare_summaries(current: dict[str, Any], reference: dict[str, Any]) -> dic
         raise ValueError("current and reference summaries have different feature_tuple_sha256")
 
     distances = np.full((current_k, reference_k), np.inf, dtype=np.float64)
-    gains = np.zeros((current_k, reference_k), dtype=np.float64)
     for current_id in range(current_k):
         for reference_id in range(reference_k):
             distance = _bhattacharyya_distance(
@@ -319,33 +450,12 @@ def compare_summaries(current: dict[str, Any], reference: dict[str, Any]) -> dic
                 reference_logdets[reference_id],
             )
             distances[current_id, reference_id] = distance
-            if distance < _DISTANCE_THRESHOLD:
-                gains[current_id, reference_id] = _DISTANCE_THRESHOLD - distance
 
     all_current = list(range(current_k))
     all_reference = list(range(reference_k))
-    optimum_gain = _maximum_gain(gains, all_current, all_reference)
-    # Allow one rounding unit from computing gains at the inclusive boundary.
-    gain_roundoff = math.ulp(max(optimum_gain, _DISTANCE_THRESHOLD))
-    minimum_plausible_gain = optimum_gain - _PLAUSIBILITY_LOSS - gain_roundoff
-
-    plausible_edges: list[list[bool]] = [[False] * reference_k for _ in range(current_k)]
-    unmatched_plausible: list[bool] = [False] * current_k
-    for current_id in all_current:
-        remaining_current = [item for item in all_current if item != current_id]
-        forced_unmatched_gain = _maximum_gain(gains, remaining_current, all_reference)
-        unmatched_plausible[current_id] = forced_unmatched_gain >= minimum_plausible_gain
-        for reference_id in all_reference:
-            forced_gain = gains[current_id, reference_id]
-            if forced_gain <= 0.0:
-                continue
-            remaining_reference = [item for item in all_reference if item != reference_id]
-            constrained_gain = forced_gain + _maximum_gain(
-                gains, remaining_current, remaining_reference
-            )
-            plausible_edges[current_id][reference_id] = bool(
-                constrained_gain >= minimum_plausible_gain
-            )
+    plausible_edges, unmatched_plausible = _plausible_assignments(
+        distances, distance_threshold, ambiguity_margin
+    )
 
     states: list[dict[str, Any]] = []
     definitive_reference_ids: set[int] = set()
@@ -372,7 +482,7 @@ def compare_summaries(current: dict[str, Any], reference: dict[str, Any]) -> dic
                 {
                     "reference_local_state_id": reference_id,
                     "distance": distance if math.isfinite(distance) else None,
-                    "eligible": distance < _DISTANCE_THRESHOLD,
+                    "eligible": distance < distance_threshold,
                     "plausible": plausible_edges[current_id][reference_id],
                 }
             )
@@ -396,8 +506,8 @@ def compare_summaries(current: dict[str, Any], reference: dict[str, Any]) -> dic
         "feature_names": list(current_features),
         "method": "native_gaussian_bhattacharyya_global_assignment",
         "thresholds": {
-            "eligible_distance_exclusive": _DISTANCE_THRESHOLD,
-            "plausibility_loss_inclusive": _PLAUSIBILITY_LOSS,
+            "eligible_distance_exclusive": distance_threshold,
+            "plausibility_loss_inclusive": ambiguity_margin,
         },
         "current_states": states,
         "unassigned_reference_local_state_ids": [

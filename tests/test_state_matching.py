@@ -405,6 +405,69 @@ def test_feature_tuple_hash_is_optional_on_one_summary() -> None:
     assert compare_summaries(current, reference)["current_states"][0]["status"] == "matched"
 
 
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [
+        ("distance_threshold", 0.0),
+        ("distance_threshold", -1.0),
+        ("distance_threshold", math.inf),
+        ("distance_threshold", True),
+        ("distance_threshold", 10**400),
+        ("ambiguity_margin", -0.01),
+        ("ambiguity_margin", math.nan),
+        ("ambiguity_margin", "0.05"),
+    ],
+)
+def test_rejects_invalid_thresholds(setting: str, value: object) -> None:
+    with pytest.raises(ValueError, match=setting):
+        compare_summaries(_summary([[0.0]]), _summary([[0.0]]), **{setting: value})
+
+
+def test_large_finite_threshold_keeps_global_ambiguity_math_finite() -> None:
+    summary = _summary([[0.0], [1e155]], [[[1.0]], [[1.0]]])
+
+    result = compare_summaries(summary, summary, distance_threshold=1e308, ambiguity_margin=0.0)
+
+    assert [state["status"] for state in result["current_states"]] == ["matched", "matched"]
+    assert result["thresholds"]["eligible_distance_exclusive"] == 1e308
+
+
+@pytest.mark.parametrize("threshold", [1e16, 1e308])
+@pytest.mark.parametrize(
+    ("margin", "expected_status"),
+    [(0.0, "matched"), (math.nextafter(0.25, 0.0), "matched"), (0.25, "ambiguous")],
+)
+def test_enormous_threshold_preserves_swap_loss_at_inclusive_margin(
+    threshold: float, margin: float, expected_status: str
+) -> None:
+    summary = _summary([[0.0], [1.0], [2.0], [3.0]])
+
+    result = compare_summaries(
+        summary, summary, distance_threshold=threshold, ambiguity_margin=margin
+    )
+
+    for local_id, state in enumerate(result["current_states"]):
+        assert state["status"] == expected_status
+        assert state["unmatched_plausible"] is False
+        assert state.get("reference_local_state_id") == (
+            local_id if expected_status == "matched" else None
+        )
+        assert state["candidates"][local_id]["plausible"] is True
+        neighbor = local_id + 1 if local_id < 3 else local_id - 1
+        assert state["candidates"][neighbor]["distance"] == 0.125
+        assert state["candidates"][neighbor]["plausible"] is (expected_status == "ambiguous")
+
+
+def test_tiny_positive_threshold_with_zero_margin_can_resolve_an_exact_match() -> None:
+    summary = _summary([[0.0]])
+
+    result = compare_summaries(
+        summary, summary, distance_threshold=math.ulp(0.0), ambiguity_margin=0.0
+    )
+
+    assert result["current_states"][0]["status"] == "matched"
+
+
 def test_tiny_partial_assignment_matches_exhaustive_forcing_oracle() -> None:
     # Rows 0 and 1 compete for references 0 and 1. Row 2 has no eligible edge.
     current = _summary([[0.0], [0.2], [3.0]])
