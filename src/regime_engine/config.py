@@ -57,10 +57,12 @@ class Settings:
     log_dir: Path
     max_source_age_days: int
     training_start_date: date
+    identity_policy_path: Path | None = None
 
 
 def get_settings() -> Settings:
     secret_root = Path.home() / ".config" / "regime-engine"
+    identity_policy_path = os.environ.get("REGIME_IDENTITY_POLICY_PATH")
     return Settings(
         source=DatabaseSettings(
             host=os.environ.get("MACRO_DB_HOST", "10.10.1.3"),
@@ -88,6 +90,9 @@ def get_settings() -> Settings:
         log_dir=_env_path("REGIME_LOG_DIR", str(REPO_ROOT / ".logs")),
         max_source_age_days=_env_int("REGIME_MAX_SOURCE_AGE_DAYS", 7),
         training_start_date=_env_date("REGIME_TRAINING_START_DATE", date(2006, 1, 1)),
+        identity_policy_path=(
+            Path(identity_policy_path).expanduser().resolve() if identity_policy_path else None
+        ),
     )
 
 

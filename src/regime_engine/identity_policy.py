@@ -51,45 +51,51 @@ def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def gold_reference_verifier(root: Path) -> ReferenceVerifier:
-    """Build a read-only verifier using the repository's complete Gold loader.
+def load_verified_gold_reference(root: Path, evidence: ReferenceEvidence) -> dict[str, Any] | None:
+    """Read the pinned Gold model without resolving the anchor's own identity policy."""
+    from .medallion import estimate_manifest_reference, load_verified_model_estimate
 
-    The manifest and artifacts are checked by the loader; availability is a
-    separately reviewed policy assertion, not derivable from a current file.
-    """
-    from .medallion import estimate_manifest_reference, load_existing_estimate
-
-    def verify(evidence: ReferenceEvidence) -> bool:
+    try:
         if (
             not _ESTIMATE_ID.fullmatch(evidence.estimate_id)
             or feature_tuple_sha256(evidence.features) != evidence.feature_tuple_sha256
         ):
-            return False
-        try:
-            manifest = estimate_manifest_reference(root, evidence.estimate_id)
-            if manifest["gold_estimate_manifest_sha256"] != evidence.manifest_sha256:
-                return False
-            result = load_existing_estimate(
-                root,
-                evidence.estimate_id,
-                {
-                    "estimate_id": evidence.estimate_id,
-                    "k": evidence.k,
-                    "feature_tuple_sha256": evidence.feature_tuple_sha256,
-                    "feature_policy_sha256": _FEATURE_POLICY_SHA256,
-                },
-            )
-            if result is None:
-                return False
-            summary, _ = result
-            as_of = date.fromisoformat(summary["as_of_date"])
-            return (
-                tuple(summary["feature_names"]) == evidence.features
-                and exclusive_cutoff(as_of) == evidence.cutoff_utc
-                and summary["gold_estimate_manifest_sha256"] == evidence.manifest_sha256
-            )
-        except OSError, ValueError, TypeError, KeyError, RuntimeError, OverflowError:
-            return False
+            return None
+        manifest = estimate_manifest_reference(root, evidence.estimate_id)
+        if manifest["gold_estimate_manifest_sha256"] != evidence.manifest_sha256:
+            return None
+        result = load_verified_model_estimate(
+            root,
+            evidence.estimate_id,
+            {
+                "estimate_id": evidence.estimate_id,
+                "k": evidence.k,
+                "feature_tuple_sha256": evidence.feature_tuple_sha256,
+                "feature_policy_sha256": _FEATURE_POLICY_SHA256,
+            },
+        )
+        if result is None:
+            return None
+        summary, _ = result
+        if (
+            tuple(summary["feature_names"]) == evidence.features
+            and exclusive_cutoff(date.fromisoformat(summary["as_of_date"])) == evidence.cutoff_utc
+            and summary["gold_estimate_manifest_sha256"] == evidence.manifest_sha256
+        ):
+            return summary
+    except OSError, ValueError, TypeError, KeyError, RuntimeError, OverflowError:
+        pass
+    return None
+
+
+def gold_reference_verifier(root: Path) -> ReferenceVerifier:
+    """Build a read-only verifier for a registry's pinned Gold model references.
+
+    Reference availability is a separate assertion reviewed and checked by the registry.
+    """
+
+    def verify(evidence: ReferenceEvidence) -> bool:
+        return load_verified_gold_reference(root, evidence) is not None
 
     return verify
 

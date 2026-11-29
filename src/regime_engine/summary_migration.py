@@ -26,13 +26,24 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from .config import DatabaseSettings, Settings, read_password
+from .dates import exclusive_cutoff
+from .identity_policy import IdentityPolicyRegistry, ReferenceEvidence, load_verified_gold_reference
 from .locking import compute_lock
 from .medallion import (
+    INFERENCE_SCHEMA_VERSION,
+    StateIdentityContext,
+    StateIdentityValidationError,
     _archive_gold_file,
     _external_archive_root,
+    _gold_artifact_path,
     content_sha256,
+    convert_gold_estimate_to_summary,
+    gold_artifact_types,
+    inference_history,
     load_existing_estimate,
+    load_verified_model_estimate,
     migrate_gold_summaries,
+    reconcile_gold_run_manifest,
     sha256_file,
     write_publication_receipt,
 )
@@ -73,6 +84,27 @@ class GoldEstimate:
     inference: pd.DataFrame
     legacy_manifest_hashes: frozenset[str] = frozenset()
     legacy_pairs: frozenset[PairIds] = frozenset()
+    state_identity_context: StateIdentityContext | None = None
+    identity_error: RuntimeError | None = None
+
+
+@dataclass(frozen=True)
+class _GoldIdentityPolicy:
+    registry: IdentityPolicyRegistry
+    references: dict[tuple[str, str], dict[str, Any]]
+
+    @classmethod
+    def load(cls, root: Path, path: Path) -> _GoldIdentityPolicy:
+        references: dict[tuple[str, str], dict[str, Any]] = {}
+
+        def verify(evidence: ReferenceEvidence) -> bool:
+            reference = load_verified_gold_reference(root, evidence)
+            if reference is None:
+                return False
+            references[evidence.estimate_id, evidence.manifest_sha256] = reference
+            return True
+
+        return cls(IdentityPolicyRegistry.load(path, verifier=verify), references)
 
 
 @dataclass(frozen=True)
@@ -146,6 +178,8 @@ def _load_legacy_pairs(
         if pair is None or pair[0] not in estimates[4] or pair[1] not in estimates[5]:
             continue
         models = [estimates[k][item] for k, item in zip((4, 5), pair, strict=True)]
+        if any(model.identity_error is not None for model in models):
+            continue
         if all("estimate_ids" in model.summary for model in models):
             continue
         lineage = metadata.get("lineage", {})
@@ -178,6 +212,7 @@ def _load_legacy_pairs(
                     estimate_id,
                     {key: value for key, value in identity.items() if value is not None},
                     legacy_summary_source_sha256=lineage.get("source_sha256_by_k", {}).get(str(k)),
+                    state_identity_context=model.state_identity_context,
                 )
             except RuntimeError:
                 break
@@ -188,7 +223,12 @@ def _load_legacy_pairs(
                 estimates[k][estimate_id] = replace(model, legacy_pairs=model.legacy_pairs | {pair})
 
 
-def _load_gold(root: Path) -> dict[int, dict[str, GoldEstimate]]:
+def _load_gold(
+    root: Path,
+    *,
+    identity_policy: _GoldIdentityPolicy | None = None,
+    allow_unverified_identity: bool = False,
+) -> dict[int, dict[str, GoldEstimate]]:
     catalog = root / "gold" / "_metadata" / "regime_engine"
     estimates: dict[int, dict[str, GoldEstimate]] = {4: {}, 5: {}}
     archives = (
@@ -197,7 +237,55 @@ def _load_gold(root: Path) -> dict[int, dict[str, GoldEstimate]]:
     )
     for path in sorted(catalog.glob("estimate_id=*/manifest.parquet")):
         estimate_id = path.parent.name.removeprefix("estimate_id=")
-        loaded = load_existing_estimate(root, estimate_id, {"estimate_id": estimate_id})
+        expected = {"estimate_id": estimate_id}
+        context = None
+        identity_error = None
+        try:
+            # Legacy estimates can coexist with labeled estimates at the same cutoff.
+            loaded = load_existing_estimate(root, estimate_id, expected)
+        except StateIdentityValidationError as exc:
+            if identity_policy is None:
+                raise RuntimeError(
+                    f"Gold estimate {estimate_id} requires identity verification. "
+                    "Supply the reviewed registry with REGIME_IDENTITY_POLICY_PATH."
+                ) from exc
+            projected = load_verified_model_estimate(root, estimate_id, expected)
+            if projected is None:
+                raise RuntimeError(f"Gold estimate is missing: {estimate_id}") from exc
+            model, _ = projected
+            expected["gold_estimate_manifest_sha256"] = model["gold_estimate_manifest_sha256"]
+            cutoff = exclusive_cutoff(date.fromisoformat(model["as_of_date"]))
+            epochs = [
+                epoch
+                for epoch in identity_policy.registry.epochs_by_k.get(model["k"], ())
+                if epoch.effective_cutoff_utc <= cutoff
+            ]
+            failure = RuntimeError(f"No effective identity policy for Gold estimate {estimate_id}")
+            for epoch in reversed(epochs):
+                context = (
+                    epoch,
+                    identity_policy.references[epoch.reference_estimate_id, epoch.manifest_sha256],
+                )
+                try:
+                    loaded = load_existing_estimate(
+                        root,
+                        estimate_id,
+                        expected,
+                        expected_state_identity={
+                            "effective_digest": epoch.effective_digest,
+                            "reference_manifest_sha256": epoch.manifest_sha256,
+                        },
+                        state_identity_context=context,
+                    )
+                    break
+                except StateIdentityValidationError as error:
+                    failure = error
+            else:
+                if not allow_unverified_identity:
+                    raise failure from exc
+                loaded = projected
+                context = None
+                identity_error = failure
         if loaded is None:
             raise RuntimeError(f"Gold estimate is missing: {estimate_id}")
         summary, inference = loaded
@@ -218,7 +306,11 @@ def _load_gold(root: Path) -> dict[int, dict[str, GoldEstimate]]:
                 ):
                     legacy_manifest_hashes.add(candidate.stem)
         estimates[k][estimate_id] = GoldEstimate(
-            summary, inference, frozenset(legacy_manifest_hashes)
+            summary,
+            inference,
+            frozenset(legacy_manifest_hashes),
+            state_identity_context=context,
+            identity_error=identity_error,
         )
     if not any(estimates.values()):
         raise RuntimeError("No verified Gold estimates were found")
@@ -229,6 +321,150 @@ def _load_gold(root: Path) -> dict[int, dict[str, GoldEstimate]]:
     ):
         _load_legacy_pairs(root, catalog, estimates)
     return estimates
+
+
+def _verify_conversion_preserves_reference_pins(
+    root: Path, policy: _GoldIdentityPolicy, gold: dict[int, dict[str, GoldEstimate]]
+) -> None:
+    # A converted manifest cannot stand in for the reviewed manifest pinned by a policy.
+    for (estimate_id, digest), reference in policy.references.items():
+        summary = gold[reference["k"]][estimate_id].summary
+        manifest_path = root / summary["gold_estimate_manifest_path"]
+        if sha256_file(manifest_path) != digest:
+            raise RuntimeError(f"Gold identity reference manifest changed: {estimate_id}")
+        manifest = pd.read_parquet(manifest_path)
+        roles = gold_artifact_types(manifest)
+        inference = manifest.loc[roles == "inference_summary"].iloc[0]
+        parameters = manifest.loc[roles == "model_parameters_json"].iloc[0]
+        path = _gold_artifact_path(root, estimate_id, str(parameters["path"]))
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != parameters["sha256"]:
+            raise RuntimeError(f"Gold identity reference parameters changed: {estimate_id}")
+        stored = json.loads(raw)
+        if (
+            set(manifest["record_type"]) != {"summary"}
+            or inference["schema_version"] != INFERENCE_SCHEMA_VERSION
+            or stored.get("inference")
+            != inference_history(gold[reference["k"]][estimate_id].inference)
+        ):
+            raise RuntimeError(
+                f"Gold summary conversion would change pinned reference: {estimate_id}"
+            )
+
+
+def _plan_partial_gold_migration(
+    root: Path, gold: dict[int, dict[str, GoldEstimate]]
+) -> tuple[dict[str, GoldEstimate], dict[str, dict[int, str]]]:
+    """Plan conversion while preserving estimates with unavailable identity policies."""
+    models = {estimate_id: model for items in gold.values() for estimate_id, model in items.items()}
+    unknown = {estimate_id for estimate_id, model in models.items() if model.identity_error}
+    changing = set()
+    for estimate_id, model in models.items():
+        if estimate_id in unknown:
+            continue
+        path = root / model.summary["gold_estimate_manifest_path"]
+        manifest = pd.read_parquet(path)
+        roles = gold_artifact_types(manifest)
+        inference = manifest.loc[roles == "inference_summary"].iloc[0]
+        parameters = manifest.loc[roles == "model_parameters_json"].iloc[0]
+        raw = _gold_artifact_path(root, estimate_id, str(parameters["path"])).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != parameters["sha256"]:
+            raise RuntimeError(f"Gold estimate parameters changed: {estimate_id}")
+        stored = json.loads(raw)
+        if (
+            set(manifest["record_type"]) != {"summary"}
+            or inference["schema_version"] != INFERENCE_SCHEMA_VERSION
+            or stored.get("inference") != inference_history(model.inference)
+        ):
+            changing.add(estimate_id)
+
+    runs: dict[str, dict[int, str]] = {}
+    catalog = root / "gold" / "_metadata" / "regime_engine"
+    for directory in sorted(path for path in catalog.glob("run_id=*") if path.is_dir()):
+        run_id = directory.name.removeprefix("run_id=")
+        manifest_path = directory / "manifest.parquet"
+        metadata_path = directory / "run.json"
+        metadata = json.loads(metadata_path.read_bytes()) if metadata_path.is_file() else {}
+        completed = metadata.get("completed_ks")
+        manifest = pd.read_parquet(manifest_path) if manifest_path.is_file() else pd.DataFrame()
+        catalog_ids: dict[int, set[str]] = {}
+        if not manifest.empty:
+            for k, estimate_id in manifest[["k", "estimate_id"]].itertuples(index=False, name=None):
+                catalog_ids.setdefault(int(k), set()).add(str(estimate_id))
+        declared = metadata.get("estimate_ids", {})
+        referenced = set(declared.values())
+        for estimate_ids in catalog_ids.values():
+            referenced.update(estimate_ids)
+        if referenced & unknown and referenced & changing:
+            raise RuntimeError(
+                f"Gold run {run_id} requires an unavailable historical identity policy "
+                "before its estimates can be converted"
+            )
+        if completed == []:
+            continue
+        if completed is None:
+            completed = sorted(catalog_ids) or [
+                int(k) for k, estimate_id in declared.items() if estimate_id in models
+            ]
+        run_models = {}
+        for k in completed:
+            estimate_id = declared.get(str(k))
+            if estimate_id is None and len(catalog_ids.get(k, ())) == 1:
+                estimate_id = next(iter(catalog_ids[k]))
+            if estimate_id not in models or int(models[estimate_id].summary["k"]) != k:
+                raise RuntimeError(
+                    f"Gold run {run_id} is missing completed K={k} estimate {estimate_id}"
+                )
+            run_models[k] = estimate_id
+        if referenced & unknown:
+            continue
+        if run_models:
+            runs[run_id] = run_models
+    return models, runs
+
+
+def _migrate_verified_gold(
+    root: Path, models: dict[str, GoldEstimate], runs: dict[str, dict[int, str]]
+) -> dict[str, int]:
+    converted = {}
+    for estimate_id, model in models.items():
+        if model.identity_error is not None:
+            continue
+        loaded = load_existing_estimate(
+            root,
+            estimate_id,
+            {
+                "estimate_id": estimate_id,
+                "gold_estimate_manifest_sha256": model.summary["gold_estimate_manifest_sha256"],
+            },
+            state_identity_context=model.state_identity_context,
+        )
+        if loaded is None:
+            raise RuntimeError(f"Gold estimate is missing: {estimate_id}")
+        summary, inference = loaded
+        converted[estimate_id] = convert_gold_estimate_to_summary(
+            root,
+            estimate_id,
+            summary,
+            inference,
+            state_identity_context=model.state_identity_context,
+        )
+    for run_id, identities in runs.items():
+        reconcile_gold_run_manifest(
+            root,
+            run_id,
+            {
+                k: (converted[estimate_id], models[estimate_id].inference)
+                for k, estimate_id in identities.items()
+            },
+            cleanup_legacy=False,
+            state_identity_context_by_k={
+                k: models[estimate_id].state_identity_context
+                for k, estimate_id in identities.items()
+                if models[estimate_id].state_identity_context is not None
+            },
+        )
+    return {"estimates": len(converted), "preserved_unverified": len(models) - len(converted)}
 
 
 def _connect_database(settings: DatabaseSettings) -> psycopg.Connection:
@@ -986,9 +1222,13 @@ def _verify_published_rows(
             )
         for estimate_id, rows in grouped.items():
             estimate = gold[k][estimate_id]
+            if estimate.identity_error is not None:
+                raise estimate.identity_error
             summary, inference = estimate.summary, estimate.inference
             cutoff = date.fromisoformat(summary["as_of_date"])
-            expected = make_records(summary, inference, cutoff)[0]
+            expected = make_records(
+                summary, inference, cutoff, state_identity_context=estimate.state_identity_context
+            )[0]
             if rows[0].row_index is not None and len({row.row_index for row in rows}) != len(rows):
                 raise RuntimeError(f"PostgreSQL K={k} contains duplicate indexes: {estimate_id}")
             summaries = [row for row in rows if row.record_type == "summary"]
@@ -1078,6 +1318,41 @@ def _select_latest_pairs_per_date(
         selected[4][k4_id] = staged[4][k4_id]
         selected[5][k5_id] = staged[5][k5_id]
     return selected
+
+
+def _verify_selected_identity_policies(
+    gold: dict[int, dict[str, GoldEstimate]],
+    staged: StagedRows,
+    identity_policy: _GoldIdentityPolicy | None,
+) -> None:
+    for k, estimates in staged.items():
+        for estimate_id in estimates:
+            estimate = gold[k][estimate_id]
+            summary = estimate.summary
+            if "state_identity" not in summary:
+                continue
+            if identity_policy is None:
+                raise RuntimeError(
+                    f"Gold estimate {estimate_id} requires identity verification. "
+                    "Supply the reviewed registry with REGIME_IDENTITY_POLICY_PATH."
+                )
+            cutoff = date.fromisoformat(summary["as_of_date"])
+            epoch = identity_policy.registry.resolve(k, exclusive_cutoff(cutoff))
+            try:
+                make_records(
+                    summary,
+                    estimate.inference,
+                    cutoff,
+                    expected_state_identity={
+                        "effective_digest": epoch.effective_digest if epoch else None,
+                        "reference_manifest_sha256": epoch.manifest_sha256 if epoch else None,
+                    },
+                    state_identity_context=estimate.state_identity_context,
+                )
+            except ValueError as exc:
+                raise RuntimeError(
+                    f"Gold estimate {estimate_id} has invalid state identity: {exc}"
+                ) from exc
 
 
 def _constraint_sql(table: str, k: int, *, compact_schema: bool = False) -> str:
@@ -1579,7 +1854,15 @@ def run_summary_migration(
         compute_lock(settings.medallion_dir) if apply else nullcontext(),
         _connect_database(settings.destination) as connection,
     ):
-        gold = _load_gold(settings.medallion_dir)
+        root = settings.medallion_dir
+        policy_path = getattr(settings, "identity_policy_path", None)
+        identity_policy = _GoldIdentityPolicy.load(root, policy_path) if policy_path else None
+        policy_options = (
+            {"identity_policy": identity_policy, "allow_unverified_identity": True}
+            if identity_policy
+            else {}
+        )
+        gold = _load_gold(root, **policy_options)
         snapshot = _read_database_rows(
             connection, schema, bind_database=settings.destination.database if apply else None
         )
@@ -1594,6 +1877,7 @@ def run_summary_migration(
             raise RuntimeError("PostgreSQL preflight did not provide a target identity")
         all_staged, total_rows, already_summary_only = _verify_published_rows(gold, snapshot.rows)
         staged = _select_latest_pairs_per_date(gold, all_staged)
+        _verify_selected_identity_policies(gold, staged, identity_policy)
         estimates = len(staged[4]) + len(staged[5])
         state_rows = sum(
             row.record_type == "state" for rows in snapshot.rows.values() for row in rows
@@ -1607,6 +1891,12 @@ def run_summary_migration(
             already_summary_only,
         )
         if apply and not snapshot.date_keyed_schema:
+            if identity_policy is not None:
+                _verify_conversion_preserves_reference_pins(root, identity_policy, gold)
+            if any(model.identity_error for models in gold.values() for model in models.values()):
+                partial_plan = _plan_partial_gold_migration(root, gold)
+            else:
+                partial_plan = None
             archive = _write_preflight_archive(
                 settings.medallion_dir,
                 settings.destination.database,
@@ -1635,13 +1925,27 @@ def run_summary_migration(
         cutover = not snapshot.date_keyed_schema
         guard = _admin_preflight_sql(schema, session, snapshot, cutover=cutover)
         with _admin_transaction(admin_container, session, guard, logger) as admin:
-            gold_result = migrate_gold_summaries(settings.medallion_dir)
+            contexts = {
+                estimate_id: model.state_identity_context
+                for models in gold.values()
+                for estimate_id, model in models.items()
+                if model.state_identity_context is not None
+            }
+            if partial_plan is not None:
+                gold_result = _migrate_verified_gold(root, *partial_plan)
+            elif contexts:
+                gold_result = migrate_gold_summaries(
+                    root, state_identity_context_by_estimate=contexts
+                )
+            else:
+                gold_result = migrate_gold_summaries(root)
             logger.info("gold_summary_migration_complete %s", gold_result)
-            migrated_gold = _load_gold(settings.medallion_dir)
+            migrated_gold = _load_gold(root, **policy_options)
             # Conversion changes the estimate manifest digest, so verify the original
             # rows against the new artifacts and the checksum-verified legacy manifest.
             all_staged, _, _ = _verify_published_rows(migrated_gold, snapshot.rows)
             staged = _select_latest_pairs_per_date(migrated_gold, all_staged)
+            _verify_selected_identity_policies(migrated_gold, staged, identity_policy)
             if cutover:
                 admin.write(
                     build_admin_migration_script(

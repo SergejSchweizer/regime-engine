@@ -161,15 +161,17 @@ The mapper applies pinned per-epoch thresholds and preserves local indices. Revi
 - [ ] Show how proposed labels correspond to measured feature profiles; do not assert ETF returns or causal interpretation from these features. Document suggested anchor epochs, thresholds and minimum coverage for review rather than silently approving them.
 - [ ] Historical weekly signals use each week's own estimate, never earlier observations reclassified by a later fit; no future policy/reference leaks into a cutoff. Report that current source vintages do not reconstruct past revisions.
 
-### RE-016 — PR: Persist state identity in Gold and PostgreSQL — planned
+### RE-016 — PR: Persist state identity in Gold and PostgreSQL — implemented; activation pending
 
 **Depends on:** RE-013 and RE-014. Add a versioned `state_identity` object to the single Gold summary and PostgreSQL JSONB payload. Preserve local state arrays and expose, per local state, stable ID, English label, status, distance/reason, reference and effective policy provenance; expose selected stable ID/label separately. Provide an unambiguous mapping for inference, transition and forecast arrays.
 
 **Acceptance:**
 
-- [ ] Round-trip and validate K4/K5 mappings, null unresolved results, unique resolved IDs, selected-state consistency and policy/reference hashes; reject malformed or mismatched mappings.
-- [ ] Legacy summaries remain readable without the new field; inference hashes and existing local indices, observation arrays, and matrix meanings do not change. No state record rows or extra PostgreSQL tables are created.
-- [ ] PostgreSQL and Gold expose equivalent identity data and the pair remains atomic; preserve the existing date key, generated local integer IDs, database privileges and retry behavior.
+- [x] Round-trip and validate K4/K5 mappings, null unresolved results, unique resolved IDs, selected-state consistency and policy/reference hashes; reject malformed or mismatched mappings.
+- [x] Legacy summaries remain readable without the new field; inference hashes and existing local indices, observation arrays, and matrix meanings do not change. No state record rows or extra PostgreSQL tables are created.
+- [x] PostgreSQL and Gold expose equivalent identity data and the pair remains atomic; preserve the existing date key, generated local integer IDs, database privileges and retry behavior.
+
+Identity persistence and strict verified-reference handling are implemented; live labeling remains dependent on orchestration and a reviewed policy.
 
 ### RE-017 — PR: Orchestration, retry and identity-aware scheduling — planned
 

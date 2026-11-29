@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
 import tempfile
+import unicodedata
+from collections.abc import Callable, Mapping
+from copy import deepcopy
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -17,9 +21,11 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from .dates import exclusive_cutoff
+from .identity_policy import IdentityEpoch
 from .model import ModelResult, model_configuration
 from .policy import canonical_json
 from .source import SourceSnapshot
+from .state_identity import map_state_identity
 from .state_persistence import summarize_state_persistence
 
 INFERENCE_SCHEMA_VERSION = "regime-inference-summary.v1"
@@ -27,6 +33,20 @@ _LEGACY_INFERENCE_SCHEMA = "filtered-state-timeline.v1"
 _CONVERTED_PARAMETER_SCHEMA = "regime-model-summary.v2"
 _CONVERTED_PARAMETER_JSON_SCHEMA = "regime-model-summary-json.v2"
 _ESTIMATE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
+_STABLE_ID_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,63}")
+_IDENTITY_TIMESTAMP = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+    r"(?:\.[0-9]{1,6})?(?:Z|\+00:00)"
+)
+
+type StateIdentityBuilder = Callable[[dict[str, Any]], Mapping[str, Any]]
+type StateIdentityExpectations = Mapping[str, str | None]
+type StateIdentityContext = tuple[IdentityEpoch, Mapping[str, Any]]
+
+
+class StateIdentityValidationError(RuntimeError):
+    """A verified Gold estimate has missing or invalid state identity."""
 
 
 def _validate_estimate_id(estimate_id: str) -> None:
@@ -219,6 +239,357 @@ def gold_artifact_types(manifest: pd.DataFrame) -> pd.Series:
     if "artifact_type" not in manifest:
         return legacy_types
     return manifest["artifact_type"].where(record_types == "summary", legacy_types)
+
+
+def _identity_object(value: Any, field: str, keys: set[str]) -> dict[str, Any]:
+    if not isinstance(value, dict) or value.keys() != keys:
+        raise ValueError(f"state_identity {field} must contain exactly {', '.join(sorted(keys))}")
+    return value
+
+
+def _identity_sha256(value: Any, field: str) -> None:
+    if not isinstance(value, str) or not _SHA256_PATTERN.fullmatch(value):
+        raise ValueError(f"state_identity {field} must be a lowercase SHA256 digest")
+
+
+def _identity_utc(value: Any, field: str) -> datetime:
+    try:
+        if isinstance(value, str) and _IDENTITY_TIMESTAMP.fullmatch(value):
+            timestamp = datetime.fromisoformat(value)
+            if timestamp.utcoffset() == UTC.utcoffset(timestamp):
+                return timestamp
+    except ValueError:
+        pass
+    raise ValueError(f"state_identity {field} must be an ISO-8601 UTC timestamp")
+
+
+def _identity_number(value: Any, field: str) -> float:
+    if type(value) in (int, float):
+        try:
+            if math.isfinite(value):
+                return float(value)
+        except OverflowError:
+            pass
+    raise ValueError(f"state_identity {field} must be a finite JSON number")
+
+
+def _validate_identity_provenance(
+    identity: dict[str, Any], k: int, cutoff: datetime, estimate_id: str | None
+) -> float | None:
+    policy, reference = identity["policy"], identity["reference"]
+    if policy is None and reference is None:
+        return None
+    policy = _identity_object(
+        policy,
+        "policy",
+        {"namespace", "policy_id", "effective_cutoff_utc", "effective_digest", "thresholds"},
+    )
+    reference = _identity_object(
+        reference, "reference", {"estimate_id", "manifest_sha256", "cutoff_utc", "available_at_utc"}
+    )
+    if (
+        policy["namespace"] != f"k{k}"
+        or not isinstance(policy["policy_id"], str)
+        or not policy["policy_id"].strip()
+        or any(unicodedata.category(char).startswith("C") for char in policy["policy_id"])
+    ):
+        raise ValueError("state_identity policy namespace or ID is invalid")
+    _identity_sha256(policy["effective_digest"], "policy.effective_digest")
+    _identity_sha256(reference["manifest_sha256"], "reference.manifest_sha256")
+    _validate_estimate_id(reference["estimate_id"])
+    if reference["estimate_id"] == estimate_id:
+        raise ValueError("state_identity reference cannot be the current estimate")
+    reference_cutoff = _identity_utc(reference["cutoff_utc"], "reference.cutoff_utc")
+    available = _identity_utc(reference["available_at_utc"], "reference.available_at_utc")
+    effective = _identity_utc(policy["effective_cutoff_utc"], "policy.effective_cutoff_utc")
+    if not reference_cutoff <= available < effective <= cutoff:
+        raise ValueError("state_identity reference, policy and estimate cutoffs are inconsistent")
+    thresholds = _identity_object(
+        policy["thresholds"],
+        "policy.thresholds",
+        {"eligible_distance_exclusive", "plausibility_loss_inclusive"},
+    )
+    distance = _identity_number(thresholds["eligible_distance_exclusive"], "distance threshold")
+    margin = _identity_number(thresholds["plausibility_loss_inclusive"], "plausibility margin")
+    if distance <= 0 or margin < 0:
+        raise ValueError("state_identity policy thresholds are out of range")
+    return distance
+
+
+def _validate_identity_candidates(
+    state: dict[str, Any], k: int, threshold: float
+) -> tuple[str, str, int | None, float | None]:
+    candidates = state["candidates"]
+    plausible_unmatched = state["unmatched_plausible"]
+    if not isinstance(candidates, list) or len(candidates) != k:
+        raise ValueError("state_identity candidates must be in reference local state order")
+    if type(plausible_unmatched) is not bool:
+        raise ValueError("state_identity unmatched_plausible must be a boolean")
+    plausible = []
+    any_eligible = False
+    for reference_id, candidate in enumerate(candidates):
+        candidate = _identity_object(
+            candidate,
+            "candidate",
+            {"reference_local_state_id", "distance", "eligible", "plausible"},
+        )
+        if (
+            type(candidate["reference_local_state_id"]) is not int
+            or candidate["reference_local_state_id"] != reference_id
+        ):
+            raise ValueError("state_identity candidates must be in reference local state order")
+        distance = candidate["distance"]
+        if distance is not None:
+            distance = _identity_number(distance, "candidate.distance")
+            if distance < 0:
+                raise ValueError("state_identity candidate.distance cannot be negative")
+        eligible = distance is not None and distance < threshold
+        if (
+            candidate["eligible"] is not eligible
+            or type(candidate["plausible"]) is not bool
+            or (candidate["plausible"] and not eligible)
+        ):
+            raise ValueError("state_identity candidate eligibility or plausibility is inconsistent")
+        any_eligible |= eligible
+        if candidate["plausible"]:
+            plausible.append((reference_id, distance))
+    if len(plausible) == 1 and not plausible_unmatched:
+        reference_id, distance = plausible[0]
+        return "matched", "unique_plausible_assignment", reference_id, distance
+    if not plausible:
+        if not plausible_unmatched:
+            raise ValueError("state_identity contains no plausible assignment")
+        reason = "no_plausible_reference" if any_eligible else "no_eligible_reference"
+        return "unmatched", reason, None, None
+    return "ambiguous", "multiple_plausible_assignments", None, None
+
+
+def _validate_identity_states(
+    states: Any, probabilities: list[float], threshold: float | None
+) -> None:
+    k = len(probabilities)
+    if not isinstance(states, list) or len(states) != k:
+        raise ValueError("state_identity states must contain K entries in local state order")
+    resolved_ids: set[str] = set()
+    resolved_labels: set[str] = set()
+    resolved_references: set[int] = set()
+    for local_id, (state, probability) in enumerate(zip(states, probabilities, strict=True)):
+        state = _identity_object(
+            state,
+            "state",
+            {
+                "current_local_state_id",
+                "reference_local_state_id",
+                "status",
+                "stable_id",
+                "label",
+                "distance",
+                "reason",
+                "latest_filtered_probability",
+                "candidates",
+                "unmatched_plausible",
+            },
+        )
+        if (
+            type(state["current_local_state_id"]) is not int
+            or state["current_local_state_id"] != local_id
+        ):
+            raise ValueError("state_identity states must be in current local state order")
+        if (
+            _identity_number(state["latest_filtered_probability"], "state probability")
+            != probability
+        ):
+            raise ValueError("state_identity state probability differs from the inference summary")
+        if threshold is None:
+            if state["candidates"] != [] or state["unmatched_plausible"] is not None:
+                raise ValueError("state_identity without a policy cannot have reference candidates")
+            status, reason, reference_id, distance = (
+                "no_applicable_policy",
+                "no_applicable_policy",
+                None,
+                None,
+            )
+        else:
+            status, reason, reference_id, distance = _validate_identity_candidates(
+                state, k, threshold
+            )
+        if state["status"] != status or state["reason"] != reason:
+            raise ValueError("state_identity status or reason disagrees with the candidates")
+        stable_id, label = state["stable_id"], state["label"]
+        if reference_id is None:
+            if any(
+                state[key] is not None
+                for key in ("reference_local_state_id", "stable_id", "label", "distance")
+            ):
+                raise ValueError("state_identity unresolved identity fields must be null")
+            continue
+        if (
+            type(state["reference_local_state_id"]) is not int
+            or state["reference_local_state_id"] != reference_id
+            or _identity_number(state["distance"], "state distance") != distance
+            or not isinstance(stable_id, str)
+            or not _STABLE_ID_PATTERN.fullmatch(stable_id)
+            or not isinstance(label, str)
+            or not label.isascii()
+            or not label.isprintable()
+            or not 1 <= len(label) <= 80
+            or not label[0].isalpha()
+            or len(label.split()) > 10
+        ):
+            raise ValueError("state_identity matched state has an invalid ID, label or distance")
+        normalized_label = " ".join(label.split()).casefold()
+        if (
+            stable_id in resolved_ids
+            or normalized_label in resolved_labels
+            or reference_id in resolved_references
+        ):
+            raise ValueError(
+                "state_identity resolved IDs, labels and references must be one-to-one"
+            )
+        resolved_ids.add(stable_id)
+        resolved_labels.add(normalized_label)
+        resolved_references.add(reference_id)
+
+
+def validate_state_identity(
+    summary: Mapping[str, Any],
+    inference: pd.DataFrame | None = None,
+    *,
+    expected_state_identity: StateIdentityExpectations | None = None,
+    state_identity_context: StateIdentityContext | None = None,
+) -> None:
+    """Validate identity in local index order and optionally require externally pinned digests.
+
+    Entry i in states describes selected_state i, filtered_probability_state_i,
+    index i on both transition axes and index i in forecast state_probabilities.
+    An omitted expectation accepts legacy summaries. An expectation requires the
+    versioned field and pins either or both digest keys: effective_digest and
+    reference_manifest_sha256. A null digest requires no applicable policy.
+    If supplied, inference must be the estimate's filtered history.
+    Active identities require the validated effective epoch and its verified
+    Gold reference as state_identity_context.
+    """
+    if expected_state_identity is not None:
+        if (
+            not isinstance(expected_state_identity, Mapping)
+            or not expected_state_identity
+            or expected_state_identity.keys() - {"effective_digest", "reference_manifest_sha256"}
+        ):
+            raise ValueError("state_identity expectations must specify supported digest keys")
+        for field, digest in expected_state_identity.items():
+            if digest is not None:
+                _identity_sha256(digest, f"expected {field}")
+    if (
+        "state_identity" not in summary
+        and expected_state_identity is None
+        and state_identity_context is None
+    ):
+        return
+    identity = _identity_object(
+        summary.get("state_identity"),
+        "summary field",
+        {
+            "schema_version",
+            "k",
+            "cutoff_utc",
+            "feature_tuple_sha256",
+            "policy",
+            "reference",
+            "states",
+            "latest_selected_local_state_id",
+            "latest_selected_stable_id",
+            "latest_selected_label",
+        },
+    )
+    if identity["schema_version"] != "regime-state-identity.v1":
+        raise ValueError("state_identity schema_version is unsupported")
+    k = identity["k"]
+    if (
+        type(k) is not int
+        or k not in (4, 5)
+        or type(summary.get("k")) is not int
+        or k != summary["k"]
+    ):
+        raise ValueError("state_identity K must match the K4 or K5 estimate")
+    try:
+        cutoff = exclusive_cutoff(date.fromisoformat(summary["as_of_date"]))
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("state_identity requires a valid summary as_of_date") from exc
+    if _identity_utc(identity["cutoff_utc"], "cutoff_utc") != cutoff:
+        raise ValueError("state_identity cutoff differs from the summary")
+    feature_names = summary.get("feature_names")
+    if (
+        not isinstance(feature_names, (list, tuple))
+        or not feature_names
+        or any(not isinstance(name, str) or not name for name in feature_names)
+        or len(set(feature_names)) != len(feature_names)
+        or identity["feature_tuple_sha256"] != summary.get("feature_tuple_sha256")
+        or identity["feature_tuple_sha256"] != content_sha256(feature_names)
+    ):
+        raise ValueError("state_identity feature tuple digest differs from the summary")
+    threshold = _validate_identity_provenance(identity, k, cutoff, summary.get("estimate_id"))
+    if expected_state_identity is not None:
+        digests = {
+            "effective_digest": identity["policy"]["effective_digest"] if threshold else None,
+            "reference_manifest_sha256": identity["reference"]["manifest_sha256"]
+            if threshold
+            else None,
+        }
+        for field, expected in expected_state_identity.items():
+            if digests[field] != expected:
+                raise ValueError(f"state_identity {field} differs from the expected digest")
+
+    raw_probabilities = summary.get("latest_filtered_probabilities")
+    if not isinstance(raw_probabilities, list) or len(raw_probabilities) != k:
+        raise ValueError("state_identity requires K latest filtered probabilities")
+    probabilities = [_identity_number(value, "filtered probability") for value in raw_probabilities]
+    if any(not -1e-12 <= value <= 1 + 1e-12 for value in probabilities) or not math.isclose(
+        sum(probabilities), 1, rel_tol=0, abs_tol=1e-8
+    ):
+        raise ValueError("state_identity requires normalized latest filtered probabilities")
+    selected = probabilities.index(max(probabilities))
+    if (
+        type(summary.get("latest_selected_state")) is not int
+        or summary["latest_selected_state"] != selected
+        or type(identity["latest_selected_local_state_id"]) is not int
+        or identity["latest_selected_local_state_id"] != selected
+    ):
+        raise ValueError("state_identity selected local state differs from the probability argmax")
+    if inference is not None:
+        columns = [f"filtered_probability_state_{local_id}" for local_id in range(k)]
+        if inference.empty or not {*columns, "selected_state"}.issubset(inference.columns):
+            raise ValueError("state_identity requires the latest inference row")
+        latest = inference.iloc[-1]
+        if latest[columns].tolist() != probabilities or latest["selected_state"] != selected:
+            raise ValueError(
+                "state_identity selection or probabilities differ from the latest inference"
+            )
+    states = identity["states"]
+    _validate_identity_states(states, probabilities, threshold)
+    if (
+        identity["latest_selected_stable_id"] != states[selected]["stable_id"]
+        or identity["latest_selected_label"] != states[selected]["label"]
+    ):
+        raise ValueError(
+            "state_identity selected stable ID or label differs from the selected state"
+        )
+    canonical_json(identity)
+    if threshold is None:
+        if state_identity_context is not None:
+            raise ValueError("state_identity has no policy but an active context was supplied")
+        derived = map_state_identity(summary, None)
+    else:
+        if (
+            not isinstance(state_identity_context, tuple)
+            or len(state_identity_context) != 2
+            or not isinstance(state_identity_context[0], IdentityEpoch)
+            or not isinstance(state_identity_context[1], Mapping)
+        ):
+            raise ValueError("state_identity requires a validated epoch and verified reference")
+        epoch, reference = state_identity_context
+        derived = map_state_identity(summary, epoch, reference)
+    if canonical_json(identity) != canonical_json(derived):
+        raise ValueError("state_identity differs from mapping derived from the current model")
 
 
 def model_summary(
@@ -559,15 +930,55 @@ def write_medallion(
     lineage: dict[str, Any],
     models: dict[int, tuple[str, tuple[str, ...], str, ModelResult]],
     persist_bronze: bool = True,
+    *,
+    state_identity_by_k: Mapping[int, Mapping[str, Any] | StateIdentityBuilder] | None = None,
+    expected_state_identity_by_k: Mapping[int, StateIdentityExpectations] | None = None,
+    state_identity_context_by_k: Mapping[int, StateIdentityContext] | None = None,
 ) -> tuple[Path, dict[int, dict[str, Any]]]:
-    """Write immutable Parquet snapshots using the shared Xetra lake layout."""
+    """Write immutable snapshots, optionally adding identity mappings by K.
+
+    A builder receives a copy of the assembled summary, including inference and
+    lineage. Its returned mapping is stored in the existing summary artifacts.
+    """
+    identities = state_identity_by_k or {}
+    expectations = expected_state_identity_by_k or {}
+    contexts = state_identity_context_by_k or {}
+    if (identities.keys() | expectations.keys() | contexts.keys()) - models.keys():
+        raise ValueError("state_identity supplied for a model that is not being written")
+    summaries: dict[int, dict[str, Any]] = {}
+    inference_frames: dict[int, pd.DataFrame] = {}
+    for k, (model_id, names, tuple_hash, result) in models.items():
+        inference = state_frame(result)
+        summary = model_summary(
+            k, model_id, names, tuple_hash, policy_sha256, estimate_ids[k], as_of_date, result
+        )
+        summary.update(
+            {key: value for key, value in lineage.items() if key != "source_sha256_by_k"}
+        )
+        summary["model_config"] = lineage.get("model_config", model_configuration())
+        summary["inference"] = inference_history(inference)
+        summary["inference_sha256"] = summary["inference"]["sha256"]
+        if k in identities:
+            identity = identities[k]
+            value = identity(deepcopy(summary)) if callable(identity) else identity
+            if not isinstance(value, Mapping):
+                raise ValueError("state_identity source must produce a mapping")
+            summary["state_identity"] = deepcopy(dict(value))
+        validate_state_identity(
+            summary,
+            inference,
+            expected_state_identity=expectations.get(k),
+            state_identity_context=contexts.get(k),
+        )
+        summaries[k] = summary
+        inference_frames[k] = inference
+
     root.mkdir(parents=True, exist_ok=True)
     if persist_bronze:
         write_bronze_snapshot(root, run_id, as_of_date, source_snapshot, source_sha256)
 
     silver_records: list[dict[str, Any]] = []
     gold_records: list[dict[str, Any]] = []
-    summaries: dict[int, dict[str, Any]] = {}
     for k, (model_id, names, tuple_hash, result) in models.items():
         training_start_date = lineage.get("training_start_date")
         training_origin = (
@@ -637,7 +1048,7 @@ def write_medallion(
         inference_path = (
             gold_root / f"{model_id}_INFERENCE_{tuple_hash[:12]}_{source_sha256[:12]}.parquet"
         )
-        inference = state_frame(result)
+        inference = inference_frames[k]
         _atomic_parquet(inference_path, _inference_summary(inference))
         forecast_path = (
             gold_root / f"{model_id}_FORECAST_{tuple_hash[:12]}_{source_sha256[:12]}.parquet"
@@ -697,22 +1108,7 @@ def write_medallion(
             ]
         )
 
-        summary = model_summary(
-            k,
-            model_id,
-            names,
-            tuple_hash,
-            policy_sha256,
-            estimate_ids[k],
-            as_of_date,
-            result,
-        )
-        summary.update(
-            {key: value for key, value in lineage.items() if key != "source_sha256_by_k"}
-        )
-        summary["model_config"] = lineage.get("model_config", model_configuration())
-        summary["inference"] = inference_history(inference)
-        summary["inference_sha256"] = summary["inference"]["sha256"]
+        summary = summaries[k]
         summary_path = (
             gold_root / f"{model_id}_MODEL_{tuple_hash[:12]}_{source_sha256[:12]}.parquet"
         )
@@ -766,7 +1162,6 @@ def write_medallion(
         ]
         _atomic_parquet(estimate_manifest, pd.DataFrame.from_records(estimate_records))
         summary.update(estimate_manifest_reference(root, estimate_ids[k]))
-        summaries[k] = summary
 
     _update_manifest(root, "silver", run_id, silver_records)
     _update_manifest(root, "gold", run_id, gold_records)
@@ -813,8 +1208,58 @@ def load_existing_estimate(
     expected_identity: dict[str, Any],
     *,
     legacy_summary_source_sha256: str | None = None,
+    expected_state_identity: StateIdentityExpectations | None = None,
+    state_identity_context: StateIdentityContext | None = None,
 ) -> tuple[dict[str, Any], pd.DataFrame] | None:
     """Load a complete, hash-verified estimate for publication retry or model-level resume."""
+    return _load_existing_estimate(
+        root,
+        estimate_id,
+        expected_identity,
+        legacy_summary_source_sha256=legacy_summary_source_sha256,
+        expected_state_identity=expected_state_identity,
+        state_identity_context=state_identity_context,
+        model_only=False,
+    )
+
+
+def load_verified_model_estimate(
+    root: Path,
+    estimate_id: str,
+    expected_identity: dict[str, Any],
+    *,
+    legacy_summary_source_sha256: str | None = None,
+) -> tuple[dict[str, Any], pd.DataFrame] | None:
+    """Read verified model inputs and inference for matching or reference verification.
+
+    The returned projection contains no state identity or publication payload.
+    Manifest checks, JSON/Parquet identity parity, and inference verification
+    still apply. The stored identity is not validated against a policy and cannot
+    be retrieved through this API. No policy is consulted at any cutoff.
+    """
+    if "state_identity" in expected_identity:
+        raise ValueError("Model-only loading cannot verify a state_identity expectation")
+    return _load_existing_estimate(
+        root,
+        estimate_id,
+        expected_identity,
+        legacy_summary_source_sha256=legacy_summary_source_sha256,
+        expected_state_identity=None,
+        state_identity_context=None,
+        model_only=True,
+    )
+
+
+def _load_existing_estimate(
+    root: Path,
+    estimate_id: str,
+    expected_identity: dict[str, Any],
+    *,
+    legacy_summary_source_sha256: str | None,
+    expected_state_identity: StateIdentityExpectations | None,
+    state_identity_context: StateIdentityContext | None,
+    model_only: bool,
+) -> tuple[dict[str, Any], pd.DataFrame] | None:
     _validate_estimate_id(estimate_id)
     manifest_path = (
         root
@@ -851,6 +1296,23 @@ def load_existing_estimate(
     summary = json.loads(
         _gold_artifact_path(root, estimate_id, str(json_record["path"])).read_text(encoding="utf-8")
     )
+    parameter_path = _gold_artifact_path(root, estimate_id, str(parameter_record["path"]))
+    parameter_table = pq.read_table(parameter_path)
+    json_has_identity = "state_identity" in summary
+    parquet_has_identity = "state_identity" in parameter_table.column_names
+    if json_has_identity != parquet_has_identity:
+        raise RuntimeError(f"Gold JSON and Parquet state identity differ: {estimate_id}")
+    if json_has_identity:
+        try:
+            same_identity = parameter_table.num_rows == 1 and canonical_json(
+                parameter_table["state_identity"][0].as_py()
+            ) == canonical_json(summary["state_identity"])
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise RuntimeError(
+                f"Gold JSON or Parquet state identity is invalid: {estimate_id}"
+            ) from exc
+        if not same_identity:
+            raise RuntimeError(f"Gold JSON and Parquet state identity differ: {estimate_id}")
     summary.update(estimate_manifest_reference(root, estimate_id))
     inference_record = manifest.loc[artifact_types == "inference_summary"].iloc[0]
     schema_version = inference_record["schema_version"]
@@ -889,6 +1351,18 @@ def load_existing_estimate(
     if artifact_rows != int(inference_record["row_count"]):
         raise RuntimeError(f"Gold state timeline is incomplete or inconsistent: {estimate_id}")
     _validate_inference_frame(states, summary, estimate_id)
+    if not model_only:
+        try:
+            validate_state_identity(
+                summary,
+                states,
+                expected_state_identity=expected_state_identity,
+                state_identity_context=state_identity_context,
+            )
+        except ValueError as exc:
+            raise StateIdentityValidationError(
+                f"Gold estimate {estimate_id} has invalid state identity: {exc}"
+            ) from exc
     inference_digest = inference_history(states)["sha256"]
     if not (legacy and "inference_sha256" not in summary):
         if summary.get("inference_sha256") != inference_digest:
@@ -898,15 +1372,36 @@ def load_existing_estimate(
     if summary.get("inference") is not None and summary["inference"] != inference:
         raise RuntimeError(f"Gold summary inference differs from its history: {estimate_id}")
     summary["inference"] = inference
-    parameters = pd.read_parquet(
-        _gold_artifact_path(root, estimate_id, str(parameter_record["path"]))
-    )
+    parameters = parameter_table.to_pandas()
     if (
         len(parameters) != 1
         or str(parameters.iloc[0]["estimate_id"]) != estimate_id
         or int(parameters.iloc[0]["k"]) != int(summary["k"])
     ):
         raise RuntimeError(f"Gold model parameter summary is inconsistent: {estimate_id}")
+    if model_only:
+        model_fields = {
+            "estimate_id",
+            "as_of_date",
+            "k",
+            "model_id",
+            "feature_names",
+            "feature_tuple_sha256",
+            "feature_policy_sha256",
+            "state_means_native",
+            "state_covariances_native",
+            "latest_filtered_probabilities",
+            "latest_selected_state",
+            "first_observation_utc",
+            "last_observation_utc",
+            "latest_available_at_utc",
+            "source_vintage_mode",
+            "source_sha256",
+            "inference_sha256",
+            "gold_estimate_manifest_path",
+            "gold_estimate_manifest_sha256",
+        }
+        summary = {key: value for key, value in summary.items() if key in model_fields}
     return summary, states
 
 
@@ -927,20 +1422,44 @@ def clear_uncommitted_estimate(root: Path, estimate_id: str) -> None:
     shutil.rmtree(manifest_path.parent, ignore_errors=True)
 
 
-def register_estimate_in_run(root: Path, run_id: str, estimate_id: str) -> None:
-    verified = load_existing_estimate(root, estimate_id, {"estimate_id": estimate_id})
+def register_estimate_in_run(
+    root: Path,
+    run_id: str,
+    estimate_id: str,
+    *,
+    state_identity_context: StateIdentityContext | None = None,
+) -> None:
+    verified = load_existing_estimate(
+        root,
+        estimate_id,
+        {"estimate_id": estimate_id},
+        state_identity_context=state_identity_context,
+    )
     if verified is None:
         raise FileNotFoundError(f"Gold estimate manifest is missing: {estimate_id}")
-    records = _summary_catalog_records(root, run_id, *verified)
+    records = _summary_catalog_records(
+        root, run_id, *verified, state_identity_context=state_identity_context
+    )
     _update_manifest(root, "gold", run_id, records)
     # Other run catalogs may still reference legacy artifacts. Reconcile their
     # references during migration or retry, outside routine registration.
 
 
 def _summary_catalog_records(
-    root: Path, run_id: str, summary: dict[str, Any], inference: pd.DataFrame
+    root: Path,
+    run_id: str,
+    summary: dict[str, Any],
+    inference: pd.DataFrame,
+    *,
+    state_identity_context: StateIdentityContext | None = None,
 ) -> list[dict[str, Any]]:
-    summary = convert_gold_estimate_to_summary(root, summary["estimate_id"], summary, inference)
+    summary = convert_gold_estimate_to_summary(
+        root,
+        summary["estimate_id"],
+        summary,
+        inference,
+        state_identity_context=state_identity_context,
+    )
     manifest_path = root / summary["gold_estimate_manifest_path"]
     digest = summary["gold_estimate_manifest_sha256"]
     if sha256_file(manifest_path) != digest:
@@ -963,11 +1482,18 @@ def convert_gold_estimate_to_summary(
     estimate_id: str,
     summary: dict[str, Any] | None = None,
     inference: pd.DataFrame | None = None,
+    *,
+    state_identity_context: StateIdentityContext | None = None,
 ) -> dict[str, Any]:
     """Convert one verified legacy estimate to summary-only active Gold artifacts."""
     _validate_estimate_id(estimate_id)
     loaded = (
-        load_existing_estimate(root, estimate_id, {"estimate_id": estimate_id})
+        load_existing_estimate(
+            root,
+            estimate_id,
+            {"estimate_id": estimate_id},
+            state_identity_context=state_identity_context,
+        )
         if summary is None or inference is None
         else None
     )
@@ -975,6 +1501,7 @@ def convert_gold_estimate_to_summary(
         summary, inference = loaded
     if summary is None or inference is None:
         raise RuntimeError(f"Cannot load verified Gold estimate: {estimate_id}")
+    validate_state_identity(summary, inference, state_identity_context=state_identity_context)
     manifest_path = (
         root
         / "gold"
@@ -1078,12 +1605,18 @@ def reconcile_gold_run_manifest(
     models: dict[int, tuple[dict[str, Any], pd.DataFrame]],
     *,
     cleanup_legacy: bool = True,
+    state_identity_context_by_k: Mapping[int, StateIdentityContext] | None = None,
 ) -> bool:
     """Rebuild the run catalog under the compute lock and report estimate manifest changes."""
+    contexts = state_identity_context_by_k or {}
+    if contexts.keys() - models.keys():
+        raise ValueError("state_identity supplied for a model that is not being reconciled")
     records = [
         record
-        for summary, inference in models.values()
-        for record in _summary_catalog_records(root, run_id, summary, inference)
+        for k, (summary, inference) in models.items()
+        for record in _summary_catalog_records(
+            root, run_id, summary, inference, state_identity_context=contexts.get(k)
+        )
     ]
     output = pd.DataFrame.from_records(records).sort_values("path")
     path = root / "gold" / "_metadata" / "regime_engine" / f"run_id={run_id}" / "manifest.parquet"
@@ -1146,9 +1679,14 @@ def _cleanup_unreferenced_legacy_gold_artifacts(root: Path) -> None:
             active.unlink()
 
 
-def migrate_gold_summaries(root: Path) -> dict[str, int]:
+def migrate_gold_summaries(
+    root: Path,
+    *,
+    state_identity_context_by_estimate: Mapping[str, StateIdentityContext] | None = None,
+) -> dict[str, int]:
     """Migrate every existing Gold estimate and run catalog to summary-only records."""
     catalog_root = root / "gold" / "_metadata" / "regime_engine"
+    contexts = state_identity_context_by_estimate or {}
     estimates: dict[str, tuple[dict[str, Any], pd.DataFrame]] = {}
     converted_count = 0
     for manifest_path in sorted(catalog_root.glob("estimate_id=*/manifest.parquet")):
@@ -1156,14 +1694,23 @@ def migrate_gold_summaries(root: Path) -> dict[str, int]:
         before = pd.read_parquet(manifest_path)
         was_legacy = set(before["record_type"]) != {"summary"} or ("artifact_type" not in before)
         summary, inference = load_existing_estimate(
-            root, estimate_id, {"estimate_id": estimate_id}
+            root,
+            estimate_id,
+            {"estimate_id": estimate_id},
+            state_identity_context=contexts.get(estimate_id),
         ) or (
             None,
             None,
         )
         if summary is None or inference is None:
             raise RuntimeError(f"Gold estimate is incomplete: {estimate_id}")
-        summary = convert_gold_estimate_to_summary(root, estimate_id, summary, inference)
+        summary = convert_gold_estimate_to_summary(
+            root,
+            estimate_id,
+            summary,
+            inference,
+            state_identity_context=contexts.get(estimate_id),
+        )
         estimates[estimate_id] = (summary, inference)
         converted_count += int(was_legacy)
 
@@ -1208,7 +1755,17 @@ def migrate_gold_summaries(root: Path) -> dict[str, int]:
             or "artifact_type" not in before
         ):
             run_count += 1
-        reconcile_gold_run_manifest(root, run_id, models, cleanup_legacy=False)
+        reconcile_gold_run_manifest(
+            root,
+            run_id,
+            models,
+            cleanup_legacy=False,
+            state_identity_context_by_k={
+                k: contexts[summary["estimate_id"]]
+                for k, (summary, _) in models.items()
+                if summary["estimate_id"] in contexts
+            },
+        )
         migrated_paths.append(manifest_path)
     _cleanup_unreferenced_legacy_gold_artifacts(root)
 
