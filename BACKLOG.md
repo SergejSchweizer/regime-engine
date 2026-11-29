@@ -150,16 +150,18 @@ Policy loading, validation, reference verification and review guidance are imple
 
 The mapper applies pinned per-epoch thresholds and preserves local indices. Review covered ambiguous assignments, cutoff validation, and exact assignment losses at extreme thresholds.
 
-### RE-015 — PR: Forward replay and anchor selection report — planned
+### RE-015 — PR: Forward replay and anchor selection report — implemented; broader review pending
 
 **Depends on:** RE-012 through RE-014. Provide a read-only, reproducible analysis of candidate references using saved weekly estimates and only references and policies available before each evaluated cutoff. Compare anchor choices independently per K; use current historical snapshots with their retrospective vintage disclosure. Produce numeric tables and a concise report, without creating weekly plots or changing production.
 
 **Acceptance:**
 
-- [ ] Report date coverage, all-state and selected-state match rates, ambiguity/unmatched rates, distances, local permutations, label switches, feature-profile drift, and failures, grouped by K and period.
-- [ ] Include candidate/threshold provenance and hashes, deterministic inputs, the 2013-versus-2026 reference-drift case, and the previously failing K4 covariance case. Record excluded and failed pairs in denominators.
-- [ ] Show how proposed labels correspond to measured feature profiles; do not assert ETF returns or causal interpretation from these features. Document suggested anchor epochs, thresholds and minimum coverage for review rather than silently approving them.
-- [ ] Historical weekly signals use each week's own estimate, never earlier observations reclassified by a later fit; no future policy/reference leaks into a cutoff. Report that current source vintages do not reconstruct past revisions.
+- [x] Report date coverage, all-state and selected-state match rates, ambiguity/unmatched rates, distances, local permutations, label switches, feature-profile drift, and failures, grouped by K and period.
+- [x] Include candidate/threshold provenance and hashes, deterministic inputs, the 2013-versus-2026 reference-drift case, and the previously failing K4 covariance case. Record excluded and failed pairs in denominators.
+- [x] Show how proposed labels correspond to measured feature profiles; do not assert ETF returns or causal interpretation from these features. Document suggested anchor epochs, thresholds and minimum coverage for review rather than silently approving them.
+- [x] Historical weekly signals use each week's own estimate, never earlier observations reclassified by a later fit; no future policy/reference leaks into a cutoff. Report that current source vintages do not reconstruct past revisions.
+
+The pinned sample study uses two eight-week windows and simulated historical approval times; its 2026 K5 selected-state coverage falls below the illustrative 90% floor. Broader coverage and final anchor selection remain rollout work.
 
 ### RE-016 — PR: Persist state identity in Gold and PostgreSQL — implemented; activation pending
 
