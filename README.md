@@ -71,7 +71,7 @@ The default root is `./lake`. Set `XDL_MEDALLION_ROOT` to the Xetra loader's con
 
 ## PostgreSQL schema
 
-The migrations create one schema and two tables in the `regime_engine` database. For an empty installation, apply migrations 001–008 in order as the administrator who owns the database objects.
+The migrations create one schema and two tables in the `regime_engine` database. For an empty installation, apply migrations 001–009 in order as the administrator who owns the database objects.
 
 ```bash
 docker exec -i quant-postgres psql -U postgres -d regime_engine -v ON_ERROR_STOP=1 < migrations/001_regime_engine.sql
@@ -82,6 +82,7 @@ docker exec -i quant-postgres psql -U postgres -d regime_engine -v ON_ERROR_STOP
 docker exec -i quant-postgres psql -U postgres -d regime_engine -v ON_ERROR_STOP=1 < migrations/006_compact_summary_table.sql
 docker exec -i quant-postgres psql -U postgres -d regime_engine -v ON_ERROR_STOP=1 < migrations/007_date_keyed_summary_tables.sql
 docker exec -i quant-postgres psql -U postgres -d regime_engine -v ON_ERROR_STOP=1 < migrations/008_local_summary_ids.sql
+docker exec -i quant-postgres psql -U postgres -d regime_engine -v ON_ERROR_STOP=1 < migrations/009_id_first_summary_columns.sql
 ```
 
 For an existing installation with legacy or compact estimate-keyed tables, run the verified summary migration after migrations 001–004.
@@ -93,7 +94,11 @@ For an existing installation with legacy or compact estimate-keyed tables, run t
 
 The migration validates every existing K4/K5 row against checksum-verified Gold before selecting the latest complete verified pair per date. Inconsistent pairs or tied latest pairs fail closed. Its read-only PostgreSQL connection sets `statement_timeout=0` through connection startup options, scoped to that connection only, and streams large result sets; role and server settings are unchanged. Before applying, it writes and restore-verifies a private gzip JSONL snapshot of every exact pre-migration PostgreSQL row under `~/.local/share/regime-engine/postgres-archive/`, outside PostgreSQL. Gold identity and hashes remain in Gold and the private archive. The CLI applies the migration 007 layout directly. Migration 007 introduced UTC-midnight `as_of_date TIMESTAMPTZ` as the primary key alongside `payload JSONB` and `published_at TIMESTAMPTZ`.
 
-Once both tables have the migration 007 layout, apply only migration 008. It locks and upgrades both tables in one transaction, assigns IDs to existing rows, and preserves their cutoffs, payloads, and publication timestamps. Rerunning 008 verifies the resulting schema, and a mixed 007/008 layout is rejected. The summary migration CLI can verify either complete layout.
+Once both tables have the migration 007 layout, apply 008 and then 009. Migration 008 assigns IDs and leaves `id` at the end of each table. An installation already on 008 starts at 009. Migration 009 rebuilds both tables in one transaction in the order `id`, `as_of_date`, `payload`, `published_at`. It preserves the rows and IDs, each locked sequence's exact `last_value` and `is_called`, the owner, existing grants (including `regime_reader` SELECT where granted), and the primary key, date uniqueness, and summary checks.
+
+Run 009 in a maintenance window. It holds exclusive table locks, waits up to two minutes per lock, and needs space for the replacement tables and indexes. End transactions with older snapshots before the swap and update consumers that rely on column position. The migration preserves table, sequence, composite type, and column grants, including grants on system columns and revocations from `PUBLIC`. It replays delegated grants under their original grantors. If the administrator cannot assume a grantor role, the role lacks the access needed to reissue a grant, or PostgreSQL records a different grantor, the transaction aborts.
+
+The rebuild rejects logical replication membership, automatic extension dependencies on replaced objects, and non-default index tablespaces. It also rejects stored row-level security policies (including disabled ones), object comments, security labels, custom TOAST options or grants, and identity sequence column grants. Migration 008 expects its original column order. After upgrading, rerun 009 to verify the four physical column positions. The summary migration CLI verifies a complete 007, 008, or 009 layout and rejects mixed layouts. For identity layouts, it checks that `regime_writer` has effective sequence `SELECT` without a grant option, `USAGE`, or `UPDATE`.
 
 Each active table has its own `id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY`. The independent sequences increment by one and can have gaps after upserts or rollbacks. IDs have no cross-table or chronological meaning, and there are no foreign keys. The `as_of_date` column remains unique and constrained to UTC midnight. The runtime `regime_writer` role has database `CONNECT`, schema `USAGE`, and table `SELECT, INSERT, UPDATE`. Migration 008 grants it `SELECT` on the two identity sequences so CLI verification can inspect their positions. `SELECT` does not grant sequence `USAGE` or `nextval`. The publisher upserts on `as_of_date`, preserving the existing ID while replacing the payload and publication timestamp. It writes K4 and K5 in one transaction per cutoff.
 

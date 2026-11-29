@@ -378,7 +378,7 @@ def _stream_database_rows(
 
 
 def _verify_active_keys(
-    connection: psycopg.Connection, schema: str, k: int, *, identity: bool
+    connection: psycopg.Connection, schema: str, k: int, *, layout: int
 ) -> None:
     table = f"k{k}"
     table_name = f"{schema}.{table}"
@@ -395,8 +395,12 @@ def _verify_active_keys(
         ("payload", "jsonb", True, "", "", None),
         ("published_at", "timestamp with time zone", True, "", "", "now()"),
     ]
-    if identity:
-        expected_columns.append(("id", "bigint", True, "a", "", None))
+    identity = layout in (8, 9)
+    id_column = ("id", "bigint", True, "a", "", None)
+    if layout == 8:
+        expected_columns.append(id_column)
+    elif layout == 9:
+        expected_columns.insert(0, id_column)
     if columns != expected_columns:
         raise RuntimeError(f"PostgreSQL K={k} has unexpected active summary column definitions")
 
@@ -436,15 +440,22 @@ def _verify_active_keys(
         sequence = connection.execute(
             "SELECT sequence_namespace.nspname::text, sequence_class.relname::text, "
             "seqtypid::regtype::text, seqstart, seqincrement, seqmin, seqmax, "
-            "seqcache, seqcycle FROM pg_sequence "
+            "seqcache, seqcycle, "
+            "has_sequence_privilege('regime_writer', seqrelid, 'SELECT'), "
+            "has_sequence_privilege('regime_writer', seqrelid, "
+            "'USAGE, UPDATE, SELECT WITH GRANT OPTION') FROM pg_sequence "
             "JOIN pg_class AS sequence_class ON sequence_class.oid=seqrelid "
             "JOIN pg_namespace AS sequence_namespace "
             "ON sequence_namespace.oid=sequence_class.relnamespace "
             "WHERE seqrelid=pg_get_serial_sequence(%s, 'id')::regclass",
             (table_name,),
         ).fetchone()
-        if sequence is None or sequence[2:] != ("bigint", 1, 1, 1, 2**63 - 1, 1, False):
+        if sequence is None or sequence[2:-2] != ("bigint", 1, 1, 1, 2**63 - 1, 1, False):
             raise RuntimeError(f"PostgreSQL K={k} has an unexpected identity sequence")
+        if sequence[-2:] != (True, False):
+            raise RuntimeError(
+                f"PostgreSQL regime_writer must have only SELECT on K={k} identity sequence"
+            )
         try:
             last_value, is_called = connection.execute(
                 sql.SQL("SELECT last_value, is_called FROM {}.{}").format(
@@ -475,16 +486,18 @@ def _verify_active_keys(
 
 def _verify_no_row_level_security(connection: psycopg.Connection, schema: str) -> None:
     tables = (f"{schema}.k4", f"{schema}.k5")
-    rls_enabled = connection.execute(
+    rls_tables = connection.execute(
         "SELECT c.relname::text FROM pg_class c "
-        "WHERE c.oid IN (%s::regclass, %s::regclass) AND c.relrowsecurity "
+        "WHERE c.oid IN (%s::regclass, %s::regclass) AND ("
+        "c.relrowsecurity OR c.relforcerowsecurity "
+        "OR EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid)) "
         "ORDER BY c.relname",
         tables,
     ).fetchall()
-    if rls_enabled:
+    if rls_tables:
         raise RuntimeError(
-            "PostgreSQL K4/K5 have row-level security enabled: "
-            + ", ".join(row[0] for row in rls_enabled)
+            "PostgreSQL K4/K5 have row-level security enabled or policies stored: "
+            + ", ".join(row[0] for row in rls_tables)
         )
 
 
@@ -542,20 +555,27 @@ def _read_database_rows(
     digests = {}
     table_layouts: set[bool] = set()
     active_layouts: set[int] = set()
+    active_columns = ("as_of_date", "payload", "published_at")
+    active_column_layouts = {
+        active_columns: 7,
+        (*active_columns, "id"): 8,
+        ("id", *active_columns): 9,
+    }
     for k in (4, 5):
         table_name = f"{schema}.k{k}"
         columns = connection.execute(
-            "SELECT attname::text FROM pg_attribute "
+            "SELECT attname::text, attnum FROM pg_attribute "
             "WHERE attrelid = %s::regclass AND attnum > 0 AND NOT attisdropped "
             "ORDER BY attnum",
             (table_name,),
         ).fetchall()
         column_names = [row[0] for row in columns]
-        active_columns = ["as_of_date", "payload", "published_at"]
-        identity = column_names == [*active_columns, "id"]
-        if identity or column_names == active_columns:
-            active_layouts.add(8 if identity else 7)
-            _verify_active_keys(connection, schema, k, identity=identity)
+        active_layout = active_column_layouts.get(tuple(column_names))
+        if active_layout is not None:
+            if active_layout == 9 and [attnum for _, attnum in columns] != [1, 2, 3, 4]:
+                raise RuntimeError(f"PostgreSQL K={k} must have physical column positions 1 to 4")
+            active_layouts.add(active_layout)
+            _verify_active_keys(connection, schema, k, layout=active_layout)
             check_constraints = connection.execute(
                 "SELECT conname::text,pg_get_constraintdef(oid,false),convalidated "
                 "FROM pg_constraint WHERE conrelid=%s::regclass AND contype='c' "
@@ -790,8 +810,8 @@ def _read_database_rows(
     if len(table_layouts) != 1:
         raise RuntimeError("PostgreSQL K4/K5 table schemas are mixed between legacy and compact")
     if len(active_layouts) != 1:
-        raise RuntimeError("PostgreSQL K4/K5 table schemas are mixed across migrations 007/008")
-    if active_layouts in ({7}, {8}):
+        raise RuntimeError("PostgreSQL K4/K5 table schemas are mixed across migrations 007/008/009")
+    if active_layouts & {7, 8, 9}:
         _verify_no_inbound_foreign_keys(connection, schema)
         tables = connection.execute(
             "SELECT relname::text FROM pg_class WHERE relnamespace=%s::regnamespace "

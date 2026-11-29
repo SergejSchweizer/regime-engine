@@ -17,12 +17,14 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from time import monotonic, sleep
 from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import psycopg
 import pytest
+from psycopg import sql
 
 import regime_engine.migration_cli as migration_cli
 import regime_engine.summary_migration as migration
@@ -1434,7 +1436,7 @@ def test_legacy_cutover_rejects_cascade_foreign_key_without_deleting_data(
     assert [sha256_file(path) for path in manifests] == original_manifests
 
 
-def test_fresh_008_publisher_upserts_stable_ids_and_cli_verifies(
+def test_fresh_009_publisher_upserts_stable_ids_and_cli_verifies(
     postgres_targets, tmp_path: Path, monkeypatch
 ) -> None:
     gold, _, _ = _gold_pair()
@@ -1446,7 +1448,7 @@ def test_fresh_008_publisher_upserts_stable_ids_and_cli_verifies(
     with psycopg.connect(
         host=host, port=5432, user="postgres", dbname="regime_engine", autocommit=True
     ) as admin:
-        for path in sorted(migration_root.glob("00[1-8]_*.sql")):
+        for path in sorted(migration_root.glob("00[1-9]_*.sql")):
             admin.execute(path.read_text())
         admin.autocommit = False
         empty_snapshot = migration._read_database_rows(admin, "regime_engine")
@@ -1614,15 +1616,17 @@ def test_runtime_role_verification_rejects_rls_and_disables_row_filtering(
             reader.execute("SELECT count(*) FROM regime_engine.k4").fetchone()
 
 
-@pytest.mark.parametrize("layout", ["007", "008"])
+@pytest.mark.parametrize("layout", ["007", "008", "009"])
 def test_active_schema_rejects_cross_schema_inbound_foreign_keys(
     postgres_targets, layout: str
 ) -> None:
     host = postgres_targets["expected"]
     with _local_admin(host) as admin:
         _install_007(admin)
-        if layout == "008":
+        if layout in ("008", "009"):
             admin.execute(_identity_migration_sql())
+        if layout == "009":
+            admin.execute(_id_first_migration_sql())
         admin.execute("CREATE SCHEMA referencing_schema")
         admin.execute(
             "CREATE TABLE referencing_schema.k4_reference (as_of_date timestamptz "
@@ -1640,12 +1644,18 @@ def test_active_schema_rejects_cross_schema_inbound_foreign_keys(
                 "SELECT array_agg(attname::text ORDER BY attnum) FROM pg_attribute "
                 "WHERE attrelid='regime_engine.k4'::regclass AND attnum>0 AND NOT attisdropped"
             ).fetchone() == (["as_of_date", "payload", "published_at"],)
-    else:
+    elif layout == "008":
         with (
             _local_admin(host) as admin,
             pytest.raises(psycopg.errors.RaiseException, match="inbound foreign keys"),
         ):
             admin.execute(_identity_migration_sql())
+    else:
+        with (
+            _local_admin(host) as admin,
+            pytest.raises(psycopg.errors.RaiseException, match="inbound foreign keys"),
+        ):
+            admin.execute(_id_first_migration_sql())
 
 
 def test_cli_rejects_extra_table_in_007_active_schema(postgres_targets) -> None:
@@ -1665,6 +1675,11 @@ def _identity_migration_sql() -> str:
     return (migrations / "008_local_summary_ids.sql").read_text()
 
 
+def _id_first_migration_sql() -> str:
+    migrations = Path(__file__).resolve().parents[1] / "migrations"
+    return (migrations / "009_id_first_summary_columns.sql").read_text()
+
+
 def _install_007(admin) -> None:
     migration_root = Path(__file__).resolve().parents[1] / "migrations"
     for name in (
@@ -1674,6 +1689,446 @@ def _install_007(admin) -> None:
         "007_date_keyed_summary_tables.sql",
     ):
         admin.execute((migration_root / name).read_text())
+
+
+def _id_first_upgrade_state(admin, k: int):
+    table = f"regime_engine.k{k}"
+    sequence = admin.execute("SELECT pg_get_serial_sequence(%s, 'id')", (table,)).fetchone()[0]
+    return (
+        admin.execute(
+            f"SELECT id,as_of_date,payload,published_at FROM {table} ORDER BY id"
+        ).fetchall(),
+        admin.execute(f"SELECT last_value,is_called FROM {sequence}").fetchone(),
+        admin.execute(
+            "SELECT relowner, ARRAY(SELECT acl::text FROM unnest(relacl) AS acl ORDER BY 1) "
+            "FROM pg_class WHERE oid IN (%s::regclass, %s::regclass) ORDER BY relkind",
+            (table, sequence),
+        ).fetchall(),
+        admin.execute(
+            "SELECT attname::text, attacl::text FROM pg_attribute "
+            "WHERE attrelid=%s::regclass AND attacl IS NOT NULL ORDER BY attname",
+            (table,),
+        ).fetchall(),
+        admin.execute(
+            "SELECT ARRAY(SELECT acl::text FROM unnest(typacl) AS acl ORDER BY 1) "
+            "FROM pg_type WHERE typrelid=%s::regclass",
+            (table,),
+        ).fetchone(),
+        admin.execute(
+            "SELECT conname::text,pg_get_constraintdef(oid),convalidated FROM pg_constraint "
+            "WHERE conrelid=%s::regclass AND contype <> 'n' ORDER BY conname",
+            (table,),
+        ).fetchall(),
+    )
+
+
+def test_009_preserves_rows_sequence_state_and_acl(postgres_targets) -> None:
+    host = postgres_targets["expected"]
+    gold, _, _ = _gold_pair()
+    day = date(2026, 11, 24)
+    with _local_admin(host) as admin:
+        _install_007(admin)
+        admin.execute(_identity_migration_sql())
+        admin.execute("CREATE ROLE regime_reader LOGIN")
+        admin.execute("CREATE ROLE column_reader")
+        admin.execute("GRANT USAGE ON SCHEMA regime_engine TO regime_reader")
+        admin.execute("GRANT SELECT ON regime_engine.k4, regime_engine.k5 TO regime_reader")
+        admin.execute("GRANT SELECT (payload) ON regime_engine.k4 TO column_reader")
+        admin.execute('ALTER SEQUENCE regime_engine.k5_id_seq RENAME TO "k5 identity seq"')
+        # Replacement objects should not pick up privileges from changed defaults.
+        admin.execute("ALTER DEFAULT PRIVILEGES GRANT DELETE ON TABLES TO regime_reader")
+        admin.execute("ALTER DEFAULT PRIVILEGES GRANT USAGE ON SEQUENCES TO regime_writer")
+        for k, row_id in ((4, 11), (5, 13)):
+            estimate = gold[k][f"estimate-k{k}"]
+            payload = make_records(estimate.summary, estimate.inference, day)[0][1]
+            admin.execute(
+                f"INSERT INTO regime_engine.k{k} (id,as_of_date,payload,published_at) "
+                "OVERRIDING SYSTEM VALUE VALUES (%s,%s,%s::jsonb,%s)",
+                (
+                    row_id,
+                    datetime(2026, 11, 24, tzinfo=UTC),
+                    json.dumps(payload),
+                    datetime(2026, 11, 25, 3, 12, tzinfo=UTC),
+                ),
+            )
+        admin.execute("SELECT setval('regime_engine.k4_id_seq', 28, true)")
+        admin.execute("""SELECT setval('regime_engine."k5 identity seq"', 42, false)""")
+        admin.commit()
+        before = {k: _id_first_upgrade_state(admin, k) for k in (4, 5)}
+        admin.commit()
+
+        for _ in range(2):
+            admin.execute(_id_first_migration_sql())
+            for k in (4, 5):
+                assert _id_first_upgrade_state(admin, k) == before[k]
+                assert admin.execute(
+                    "SELECT column_name, ordinal_position FROM information_schema.columns "
+                    "WHERE table_schema='regime_engine' AND table_name=%s "
+                    "ORDER BY ordinal_position",
+                    (f"k{k}",),
+                ).fetchall() == [
+                    ("id", 1),
+                    ("as_of_date", 2),
+                    ("payload", 3),
+                    ("published_at", 4),
+                ]
+            admin.commit()
+        assert admin.execute(
+            "SELECT pg_get_serial_sequence('regime_engine.k5', 'id')"
+        ).fetchone() == ('regime_engine."k5 identity seq"',)
+        assert admin.execute("SELECT nextval('regime_engine.k4_id_seq')").fetchone() == (29,)
+        assert admin.execute(
+            """SELECT nextval('regime_engine."k5 identity seq"')"""
+        ).fetchone() == (42,)
+
+    with psycopg.connect(
+        host=host, port=5432, dbname="destination", user="regime_reader"
+    ) as reader:
+        assert reader.execute("SELECT id FROM regime_engine.k4").fetchone() == (11,)
+        assert reader.execute("SELECT id FROM regime_engine.k5").fetchone() == (13,)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            reader.execute("DELETE FROM regime_engine.k4")
+        reader.rollback()
+
+
+def test_009_locks_sequence_before_capturing_position(postgres_targets) -> None:
+    host = postgres_targets["expected"]
+    with _local_admin(host) as admin:
+        _install_007(admin)
+        admin.execute(_identity_migration_sql())
+
+    def apply():
+        with _local_admin(host) as admin:
+            admin.execute(_id_first_migration_sql())
+
+    with ThreadPoolExecutor(max_workers=1) as executor, _local_admin(host) as holder:
+        assert holder.execute("SELECT nextval('regime_engine.k4_id_seq')").fetchone() == (1,)
+        cutover = executor.submit(apply)
+        deadline = monotonic() + 10
+        while not holder.execute(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks "
+            "WHERE relation='regime_engine.k4_id_seq'::regclass AND NOT granted)"
+        ).fetchone()[0]:
+            assert not cutover.done() and monotonic() < deadline
+            sleep(0.02)
+        assert holder.execute("SELECT nextval('regime_engine.k4_id_seq')").fetchone() == (2,)
+        holder.commit()
+        cutover.result(timeout=10)
+        assert holder.execute(
+            "SELECT last_value,is_called FROM regime_engine.k4_id_seq"
+        ).fetchone() == (2, True)
+
+
+def test_009_preserves_type_system_column_and_delegated_acl(postgres_targets) -> None:
+    with _local_admin(postgres_targets["expected"]) as admin:
+        _install_007(admin)
+        admin.execute(_identity_migration_sql())
+        admin.execute("""
+            CREATE ROLE first_grantor;
+            CREATE ROLE second_grantor;
+            CREATE ROLE acl_reader;
+            GRANT USAGE ON SCHEMA regime_engine TO first_grantor, second_grantor;
+            REVOKE USAGE ON TYPE regime_engine.k4 FROM PUBLIC;
+            GRANT USAGE ON TYPE regime_engine.k4 TO first_grantor WITH GRANT OPTION;
+            GRANT SELECT (ctid) ON regime_engine.k4 TO first_grantor WITH GRANT OPTION;
+            GRANT SELECT ON SEQUENCE regime_engine.k4_id_seq TO first_grantor WITH GRANT OPTION;
+            GRANT SELECT ON regime_engine.k5 TO first_grantor WITH GRANT OPTION;
+            GRANT UPDATE ON regime_engine.k5 TO second_grantor WITH GRANT OPTION;
+            SET LOCAL ROLE first_grantor;
+            GRANT USAGE ON TYPE regime_engine.k4 TO second_grantor WITH GRANT OPTION;
+            GRANT SELECT (ctid) ON regime_engine.k4 TO second_grantor WITH GRANT OPTION;
+            GRANT SELECT ON SEQUENCE regime_engine.k4_id_seq TO acl_reader;
+            GRANT SELECT ON regime_engine.k5 TO second_grantor WITH GRANT OPTION;
+            SET LOCAL ROLE second_grantor;
+            GRANT USAGE ON TYPE regime_engine.k4 TO acl_reader;
+            GRANT SELECT (ctid) ON regime_engine.k4 TO acl_reader;
+            GRANT SELECT, UPDATE ON regime_engine.k5 TO acl_reader;
+            RESET ROLE;
+        """)
+        before = {k: _id_first_upgrade_state(admin, k) for k in (4, 5)}
+        admin.commit()
+        admin.execute(_id_first_migration_sql())
+        assert {k: _id_first_upgrade_state(admin, k) for k in (4, 5)} == before
+        assert admin.execute(
+            "SELECT has_type_privilege('acl_reader', 'regime_engine.k4', 'USAGE'), "
+            "has_type_privilege('regime_writer', 'regime_engine.k4', 'USAGE'), "
+            "has_column_privilege('acl_reader', 'regime_engine.k4', 'ctid', 'SELECT')"
+        ).fetchone() == (True, False, True)
+
+
+def test_009_rejects_unreplayable_grantor_without_schema_usage(postgres_targets) -> None:
+    with _local_admin(postgres_targets["expected"]) as admin:
+        _install_007(admin)
+        admin.execute(_identity_migration_sql())
+        admin.execute("""
+            CREATE ROLE temporary_grantor;
+            CREATE ROLE acl_reader;
+            GRANT USAGE ON SCHEMA regime_engine TO temporary_grantor;
+            GRANT SELECT ON regime_engine.k5 TO temporary_grantor WITH GRANT OPTION;
+            SET LOCAL ROLE temporary_grantor;
+            GRANT SELECT ON regime_engine.k5 TO acl_reader;
+            RESET ROLE;
+            REVOKE USAGE ON SCHEMA regime_engine FROM temporary_grantor;
+        """)
+        before = {k: _id_first_upgrade_state(admin, k) for k in (4, 5)}
+        admin.commit()
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="regime_engine"):
+            admin.execute(_id_first_migration_sql())
+        admin.rollback()
+        assert {k: _id_first_upgrade_state(admin, k) for k in (4, 5)} == before
+
+
+def _assert_009_rejects_metadata(admin, message: str) -> None:
+    object_ids = (
+        "SELECT relname, oid FROM pg_class WHERE relnamespace='regime_engine'::regnamespace "
+        "ORDER BY relname"
+    )
+    before = admin.execute(object_ids).fetchall()
+    admin.commit()
+    with pytest.raises(psycopg.errors.RaiseException, match=message):
+        admin.execute(_id_first_migration_sql())
+    admin.rollback()
+    assert admin.execute(object_ids).fetchall() == before
+
+
+@pytest.mark.parametrize(
+    ("ddl", "message"),
+    [
+        ("CREATE POLICY dormant ON regime_engine.k5 USING (false)", "without RLS"),
+        (
+            "ALTER TABLE regime_engine.k5 SET (toast.autovacuum_enabled=false)",
+            "custom TOAST options",
+        ),
+        ("COMMENT ON TABLE regime_engine.k5 IS 'table comment'", "object comments"),
+        ("COMMENT ON COLUMN regime_engine.k5.payload IS 'column comment'", "object comments"),
+        ("COMMENT ON TYPE regime_engine.k5 IS 'row type comment'", "object comments"),
+        ("COMMENT ON SEQUENCE regime_engine.k5_id_seq IS 'sequence comment'", "object comments"),
+        ("COMMENT ON INDEX regime_engine.k5_pkey IS 'index comment'", "object comments"),
+        (
+            "COMMENT ON CONSTRAINT k5_summary_integrity ON regime_engine.k5 IS 'check comment'",
+            "object comments",
+        ),
+    ],
+)
+def test_009_rejects_unsupported_metadata(postgres_targets, ddl: str, message: str) -> None:
+    with _local_admin(postgres_targets["expected"]) as admin:
+        _install_007(admin)
+        admin.execute(_identity_migration_sql())
+        admin.execute(ddl)
+        _assert_009_rejects_metadata(admin, message)
+        if message == "without RLS":
+            admin.commit()
+            with pytest.raises(RuntimeError, match="policies stored"):
+                migration._read_database_rows(admin, "regime_engine")
+
+
+def test_009_rejects_membership_in_disabled_subscription(postgres_targets) -> None:
+    publisher_host = postgres_targets["other"]
+    with _local_admin(publisher_host) as publisher:
+        _install_007(publisher)
+        publisher.execute("CREATE PUBLICATION summary_updates FOR TABLE regime_engine.k5")
+
+    with _local_admin(postgres_targets["expected"]) as admin:
+        _install_007(admin)
+        admin.execute(_identity_migration_sql())
+        upstream = psycopg.conninfo.make_conninfo(
+            host=publisher_host, port=5432, dbname="destination", user="postgres", connect_timeout=5
+        )
+        admin.execute(
+            sql.SQL(
+                "CREATE SUBSCRIPTION summary_sub CONNECTION {} PUBLICATION summary_updates "
+                "WITH (enabled=false, create_slot=false, copy_data=false, slot_name=NONE)"
+            ).format(sql.Literal(upstream))
+        )
+        membership = (
+            "SELECT subenabled, srrelid, srsubstate FROM pg_subscription_rel "
+            "JOIN pg_subscription ON oid=srsubid WHERE srrelid='regime_engine.k5'::regclass"
+        )
+        before = admin.execute(membership).fetchone()
+        assert before is not None and before[0] is False
+        _assert_009_rejects_metadata(admin, "logical replication subscriber membership")
+        assert admin.execute(membership).fetchone() == before
+
+
+@pytest.mark.parametrize("target", ["sequence_column", "toast_relation", "toast_column"])
+def test_009_rejects_unsupported_internal_acls(postgres_targets, target: str) -> None:
+    with _local_admin(postgres_targets["expected"]) as admin:
+        _install_007(admin)
+        admin.execute(_identity_migration_sql())
+        admin.execute("CREATE ROLE metadata_reader")
+        relation, column, message = {
+            "sequence_column": ("regime_engine.k5_id_seq", "last_value", "sequence column ACLs"),
+            "toast_relation": (None, None, "TOAST relation or column ACLs"),
+            "toast_column": (None, "chunk_data", "TOAST relation or column ACLs"),
+        }[target]
+        if relation is None:
+            relation = admin.execute(
+                "SELECT reltoastrelid::regclass::text FROM pg_class "
+                "WHERE oid='regime_engine.k5'::regclass"
+            ).fetchone()[0]
+        if column is None:
+            admin.execute(f"GRANT SELECT ON TABLE {relation} TO metadata_reader")
+            query = "SELECT relacl::text FROM pg_class WHERE oid=%s::regclass"
+            params = (relation,)
+        else:
+            admin.execute(
+                sql.SQL(
+                    "GRANT SELECT ({}) ON TABLE {} TO metadata_reader WITH GRANT OPTION"
+                ).format(sql.Identifier(column), sql.SQL(relation))
+            )
+            query = (
+                "SELECT attacl::text FROM pg_attribute WHERE attrelid=%s::regclass AND attname=%s"
+            )
+            params = (relation, column)
+        before = admin.execute(query, params).fetchone()
+        assert before is not None and "metadata_reader=" in before[0]
+        _assert_009_rejects_metadata(admin, message)
+        assert admin.execute(query, params).fetchone() == before
+
+
+def test_009_rejects_constraint_index_in_custom_tablespace(
+    postgres_targets, tmp_path: Path
+) -> None:
+    directory = tmp_path / "custom-tablespace"
+    directory.mkdir()
+    with _local_admin(postgres_targets["expected"]) as admin:
+        admin.autocommit = True
+        admin.execute(
+            sql.SQL("CREATE TABLESPACE summary_indexes LOCATION {}").format(
+                sql.Literal(str(directory))
+            )
+        )
+        admin.autocommit = False
+        _install_007(admin)
+        admin.execute(_identity_migration_sql())
+        admin.execute("ALTER INDEX regime_engine.k5_as_of_date_key SET TABLESPACE summary_indexes")
+        tablespace = (
+            "SELECT spcname::text FROM pg_class c JOIN pg_tablespace s ON s.oid=c.reltablespace "
+            "WHERE c.oid='regime_engine.k5_as_of_date_key'::regclass"
+        )
+        assert admin.execute(tablespace).fetchone() == ("summary_indexes",)
+        _assert_009_rejects_metadata(admin, "non-default index tablespaces")
+        assert admin.execute(tablespace).fetchone() == ("summary_indexes",)
+
+
+def test_009_rejects_automatic_extension_dependency_on_index(postgres_targets) -> None:
+    with _local_admin(postgres_targets["expected"]) as admin:
+        _install_007(admin)
+        admin.execute(_identity_migration_sql())
+        admin.execute("ALTER INDEX regime_engine.k5_pkey DEPENDS ON EXTENSION plpgsql")
+        dependency = (
+            "SELECT objid, refobjid FROM pg_depend JOIN pg_extension ON oid=refobjid "
+            "WHERE classid='pg_class'::regclass AND objid='regime_engine.k5_pkey'::regclass "
+            "AND refclassid='pg_extension'::regclass AND deptype='x' AND extname='plpgsql'"
+        )
+        before = admin.execute(dependency).fetchone()
+        assert before is not None
+        _assert_009_rejects_metadata(admin, "automatic extension dependencies")
+        assert admin.execute(dependency).fetchone() == before
+
+
+@pytest.mark.parametrize(
+    ("upgraded", "ddl"),
+    [
+        (False, "REVOKE SELECT ON SEQUENCE regime_engine.k5_id_seq FROM regime_writer"),
+        (True, "GRANT USAGE ON SEQUENCE regime_engine.k5_id_seq TO PUBLIC"),
+        (
+            True,
+            "GRANT SELECT ON SEQUENCE regime_engine.k5_id_seq TO regime_writer WITH GRANT OPTION",
+        ),
+        (
+            False,
+            "CREATE ROLE sequence_updater; GRANT sequence_updater TO regime_writer; "
+            "GRANT UPDATE ON SEQUENCE regime_engine.k5_id_seq TO sequence_updater",
+        ),
+    ],
+)
+def test_009_and_cli_reject_bad_effective_writer_sequence_acl(
+    postgres_targets, upgraded: bool, ddl: str
+) -> None:
+    with _local_admin(postgres_targets["expected"]) as admin:
+        _install_007(admin)
+        admin.execute(_identity_migration_sql())
+        if upgraded:
+            admin.execute(_id_first_migration_sql())
+        admin.execute(ddl)
+        admin.commit()
+        with pytest.raises(
+            psycopg.errors.RaiseException, match="regime_writer must have only SELECT"
+        ):
+            admin.execute(_id_first_migration_sql())
+        admin.rollback()
+        with pytest.raises(RuntimeError, match="regime_writer must have only SELECT"):
+            migration._read_database_rows(admin, "regime_engine")
+
+
+def test_009_and_cli_reject_dropped_column_before_id(postgres_targets) -> None:
+    with _local_admin(postgres_targets["expected"]) as admin:
+        _install_007(admin)
+        admin.execute(_identity_migration_sql())
+        admin.execute(_id_first_migration_sql())
+        admin.execute("""
+            ALTER TABLE regime_engine.k5 RENAME TO old_k5;
+            CREATE TABLE regime_engine.k5 (
+                discarded boolean, LIKE regime_engine.old_k5 INCLUDING ALL
+            );
+            ALTER TABLE regime_engine.k5 DROP COLUMN discarded;
+            DROP TABLE regime_engine.old_k5;
+        """)
+        admin.commit()
+        assert admin.execute(
+            "SELECT attnum FROM pg_attribute WHERE attrelid='regime_engine.k5'::regclass "
+            "AND attname='id'"
+        ).fetchone() == (2,)
+        admin.commit()
+        with pytest.raises(psycopg.errors.RaiseException, match="physical column positions"):
+            admin.execute(_id_first_migration_sql())
+        admin.rollback()
+        with pytest.raises(RuntimeError, match="physical column positions"):
+            migration._read_database_rows(admin, "regime_engine")
+
+
+def test_009_k5_dependency_rolls_back_both_tables_and_sequences(postgres_targets) -> None:
+    host = postgres_targets["expected"]
+    with _local_admin(host) as admin:
+        _install_007(admin)
+        admin.execute(_identity_migration_sql())
+        admin.execute("SELECT setval('regime_engine.k4_id_seq', 29, true)")
+        admin.execute("CREATE VIEW public.k5_dependency AS SELECT payload FROM regime_engine.k5")
+        admin.commit()
+        object_ids = (
+            "SELECT relname, oid FROM pg_class WHERE relnamespace='regime_engine'::regnamespace "
+            "ORDER BY relname"
+        )
+        prior_ids = admin.execute(object_ids).fetchall()
+        before = {k: _id_first_upgrade_state(admin, k) for k in (4, 5)}
+        admin.commit()
+        with pytest.raises(psycopg.errors.DependentObjectsStillExist, match="k5_dependency"):
+            admin.execute(_id_first_migration_sql())
+        admin.rollback()
+        assert admin.execute(object_ids).fetchall() == prior_ids
+        assert {k: _id_first_upgrade_state(admin, k) for k in (4, 5)} == before
+        assert admin.execute("SELECT * FROM public.k5_dependency").fetchall() == []
+
+
+def test_009_and_cli_reject_a_mixed_008_009_pair(postgres_targets) -> None:
+    host = postgres_targets["expected"]
+    with _local_admin(host) as admin:
+        _install_007(admin)
+        admin.execute(_identity_migration_sql())
+        admin.execute(_id_first_migration_sql())
+        admin.execute("ALTER TABLE regime_engine.k5 DROP COLUMN id")
+        admin.execute(
+            "ALTER TABLE regime_engine.k5 ADD COLUMN id bigint GENERATED ALWAYS AS IDENTITY, "
+            "ADD CONSTRAINT k5_pkey PRIMARY KEY (id)"
+        )
+        admin.execute("GRANT SELECT ON SEQUENCE regime_engine.k5_id_seq TO regime_writer")
+        admin.commit()
+        with pytest.raises(psycopg.errors.RaiseException, match="mixed across migrations 008/009"):
+            admin.execute(_id_first_migration_sql())
+        admin.rollback()
+        with pytest.raises(RuntimeError, match="mixed across migrations 007/008/009"):
+            migration._read_database_rows(admin, "regime_engine")
 
 
 def test_008_backfills_each_populated_table_and_reruns_without_rekeying(postgres_targets) -> None:
@@ -1751,6 +2206,8 @@ def test_008_rerun_and_preflight_reject_malformed_or_mixed_layouts(
         if message != "mixed":
             admin.execute(_identity_migration_sql())
         admin.execute(defect)
+        if message == "mixed":
+            admin.execute("GRANT SELECT ON SEQUENCE regime_engine.k4_id_seq TO regime_writer")
     with (
         _local_admin(host) as admin,
         pytest.raises(RuntimeError, match=message),
