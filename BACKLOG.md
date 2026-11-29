@@ -103,9 +103,9 @@ Validate and privately archive every pre-migration PostgreSQL row against checks
 
 Each active table has an independent `BIGINT GENERATED ALWAYS AS IDENTITY` primary key and a unique UTC-midnight publication date. Migration 008 backfilled IDs transactionally and grants `regime_writer` sequence `SELECT` for CLI position verification, without `USAGE` or `nextval`. The database still has exactly two tables and no foreign keys. Deployment verification retained all 882 rows per table and matched the pre-migration date, payload, and publication-time digests; IDs are unique from 1 through 882 in each table.
 
-### RE-011 — ID-first summary columns — implementation ready for deployment
+### RE-011 — ID-first summary columns — deployed 2026-11-29
 
-Migration 009 rebuilds K4 and K5 atomically to place `id` at physical position 1. It copies every row with its existing ID, restores the locked identity sequence states, and preserves ownership, constraints, and supported ACLs with their original grantors. The rebuild rejects metadata it cannot preserve, including logical replication membership, automatic extension dependencies, non-default index tablespaces, and grants on internal TOAST relations or identity sequence columns. The CLI verifies complete 008 and 009 installations during the rollout, including effective writer sequence privileges. Production cutover and verification remain pending.
+Migration 009 rebuilds K4 and K5 atomically to place `id` at physical position 1. It copies every row with its existing ID, restores the locked identity sequence states, and preserves ownership, constraints, and supported ACLs with their original grantors. The rebuild rejects metadata it cannot preserve, including logical replication membership, automatic extension dependencies, non-default index tablespaces, and grants on internal TOAST relations or identity sequence columns. The CLI verifies complete 008 and 009 installations during the rollout, including effective writer sequence privileges. Production cutover completed on 2026-11-29; both tables have the requested column order and retain 882 rows, and verification succeeded using the runtime role.
 
 ## 7. Acceptance
 
