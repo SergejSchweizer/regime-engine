@@ -356,6 +356,10 @@ def test_runtime_role_prospective_rollout(cluster, monkeypatch, capsys):
     root, socket = cluster
     settings = _settings(root, socket)
     lake = settings.medallion_dir
+    # The rehearsal models one deployed version across its weekly invocations.
+    # Other workers may edit source files in the shared checkout during the test.
+    deployment_code_sha = pipeline._code_sha256()
+    monkeypatch.setattr(pipeline, "_code_sha256", lambda: deployment_code_sha)
     monkeypatch.setattr(cli, "get_settings", lambda: settings)
 
     def compute(*args, exit_code=0):
@@ -385,8 +389,27 @@ def test_runtime_role_prospective_rollout(cluster, monkeypatch, capsys):
     ):
         _check_writer(writer)
         _seed_source(source, settings)
-        assert compute(*weekly(4, FIRST, 0))["pending_partner_cutoffs"] == 1
-        assert compute(*weekly(5, FIRST, 1))["newly_published_cutoffs"] == 1
+        first_result = compute(*weekly(4, FIRST, 0))
+        assert first_result["pending_partner_cutoffs"] == 1, first_result
+        second_result = compute(*weekly(5, FIRST, 1))
+        if second_result["newly_published_cutoffs"] != 1:
+            records = [
+                json.loads(path.read_text())
+                for path in (lake / "gold/_metadata/regime_engine").glob("run_id=*/run.json")
+            ]
+            candidates = [
+                {
+                    "run_id": item.get("run_id"),
+                    "completed_ks": item.get("completed_ks"),
+                    "estimate_ids": item.get("estimate_ids"),
+                    "source_sha256": item.get("source_sha256"),
+                    "code_sha256": item.get("lineage", {}).get("code_sha256"),
+                    "model_config_sha256": item.get("lineage", {}).get("model_config_sha256"),
+                }
+                for item in records
+                if item.get("as_of_date") == ANCHOR.isoformat()
+            ]
+            pytest.fail(f"Initial weekly pair was not published: {second_result}; {candidates}")
         prior = _rows(writer, ANCHOR)
         anchors = {}
         anchor_run = json.loads(_run_path(lake, ANCHOR).read_bytes())
@@ -455,9 +478,10 @@ def test_runtime_role_prospective_rollout(cluster, monkeypatch, capsys):
         assert failed_receipt["status"] == "publication_failed"
 
         active = {}
+        histories = {}
         for k in KS:
             estimate_id = run["estimate_ids"][str(k)]
-            active[k], _ = medallion.load_existing_estimate(
+            active[k], histories[k] = medallion.load_existing_estimate(
                 lake, estimate_id, {"estimate_id": estimate_id}, **identity.load_options(k)
             )
         gold_before_retry = _gold_hashes(lake / "gold")
@@ -483,13 +507,21 @@ def test_runtime_role_prospective_rollout(cluster, monkeypatch, capsys):
             assert timestamp == datetime.combine(FIRST, time.min, UTC)
             assert published_at == published[4][0][3]
             assert (
-                not {"estimate_id", "estimate_ids", "record_sha256", "record_type"} & payload.keys()
+                not {"estimate_id", "estimate_ids", "record_sha", "record_sha256", "record_type"}
+                & payload.keys()
             )
-            assert payload == {
+            assert {
+                key: value
+                for key, value in payload.items()
+                if key != "retrospective_state_identity"
+            } == {
                 key: value
                 for key, value in active[k].items()
                 if key not in {"estimate_id", "estimate_ids", "record_sha256", "record_type"}
             }
+            assert payload[
+                "retrospective_state_identity"
+            ] == identity.verified_policy.map_retrospective(active[k], histories[k])
             state_identity = payload["state_identity"]
             assert state_identity["policy"]["effective_digest"] == identity.digests[KS.index(k)]
             assert [state["current_local_state_id"] for state in state_identity["states"]] == list(

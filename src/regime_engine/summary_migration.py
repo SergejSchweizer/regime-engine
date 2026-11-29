@@ -27,7 +27,6 @@ from psycopg.conninfo import make_conninfo
 
 from .config import DatabaseSettings, Settings, read_password
 from .dates import exclusive_cutoff
-from .identity_policy import IdentityPolicyRegistry, ReferenceEvidence, load_verified_gold_reference
 from .locking import compute_lock
 from .medallion import (
     INFERENCE_SCHEMA_VERSION,
@@ -47,7 +46,16 @@ from .medallion import (
     sha256_file,
     write_publication_receipt,
 )
-from .publisher import make_records
+from .publisher import (
+    RETROSPECTIVE_IDENTITY_KEY,
+    _decode_jsonb,
+    _selected_publication_receipts,
+    _validate_matching_run_candidates,
+    _validate_run_hashes,
+    _verify_published_payload,
+    make_records,
+)
+from .publisher import VerifiedIdentityPolicy as _GoldIdentityPolicy
 
 _IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]*$")
 PairIds = tuple[str, str]
@@ -86,25 +94,6 @@ class GoldEstimate:
     legacy_pairs: frozenset[PairIds] = frozenset()
     state_identity_context: StateIdentityContext | None = None
     identity_error: RuntimeError | None = None
-
-
-@dataclass(frozen=True)
-class _GoldIdentityPolicy:
-    registry: IdentityPolicyRegistry
-    references: dict[tuple[str, str], dict[str, Any]]
-
-    @classmethod
-    def load(cls, root: Path, path: Path) -> _GoldIdentityPolicy:
-        references: dict[tuple[str, str], dict[str, Any]] = {}
-
-        def verify(evidence: ReferenceEvidence) -> bool:
-            reference = load_verified_gold_reference(root, evidence)
-            if reference is None:
-                return False
-            references[evidence.estimate_id, evidence.manifest_sha256] = reference
-            return True
-
-        return cls(IdentityPolicyRegistry.load(path, verifier=verify), references)
 
 
 @dataclass(frozen=True)
@@ -168,9 +157,7 @@ def _load_legacy_pairs(
 ) -> None:
     shared_keys = (
         "feature_policy_sha256",
-        "code_sha256",
         "model_config_sha256",
-        "runtime_versions",
     )
     for path in sorted(catalog.glob("run_id=*/run.json")):
         metadata = json.loads(path.read_text(encoding="utf-8"))
@@ -194,6 +181,10 @@ def _load_legacy_pairs(
             or lineage.get("estimate_ids", metadata["estimate_ids"]) != metadata["estimate_ids"]
             or any(models[0].summary.get(key) != models[1].summary.get(key) for key in shared_keys)
         ):
+            continue
+        try:
+            _validate_run_hashes(metadata, [model.summary for model in models])
+        except RuntimeError:
             continue
         for k, estimate_id, model in zip((4, 5), pair, models, strict=True):
             if _pair_ids(model.summary.get("estimate_ids", metadata["estimate_ids"])) != pair:
@@ -1195,6 +1186,11 @@ def _publication_pairs(
                 raise RuntimeError(
                     f"PostgreSQL K4/K5 pair IDs differ from verified Gold: {estimate_id}"
                 )
+            partner_payload = staged[other][matching[0][1 - own_index]][0]
+            if (RETROSPECTIVE_IDENTITY_KEY in payload) != (
+                RETROSPECTIVE_IDENTITY_KEY in partner_payload
+            ):
+                raise RuntimeError(f"PostgreSQL K4/K5 pair is only partly annotated: {cutoff}")
             paired[k][matching[0]] = cutoff
     if paired[4] != paired[5]:
         raise RuntimeError("PostgreSQL K4/K5 pair IDs disagree")
@@ -1204,6 +1200,8 @@ def _publication_pairs(
 def _verify_published_rows(
     gold: dict[int, dict[str, GoldEstimate]],
     rows_by_k: dict[int, list[PublishedRow]],
+    *,
+    identity_policy: _GoldIdentityPolicy | None = None,
 ) -> tuple[StagedRows, int, bool]:
     """Check all published content against Gold before preparing a cutover."""
     staged: StagedRows = {4: {}, 5: {}}
@@ -1245,9 +1243,31 @@ def _verify_published_rows(
             is_summary_only = not states
             summary_modes.add(is_summary_only)
             if is_summary_only:
-                valid_summary = _full_summary_matches(
-                    summary_row, expected[1], estimate.legacy_manifest_hashes
-                )
+                try:
+                    stored = _decode_jsonb(summary_row.payload)
+                except ValueError as exc:
+                    raise RuntimeError(
+                        f"PostgreSQL summary-only row differs from Gold: {estimate_id}"
+                    ) from exc
+                if isinstance(stored, dict) and RETROSPECTIVE_IDENTITY_KEY in stored:
+                    if summary_row.row_index is not None or summary_row.record_sha256 is not None:
+                        raise RuntimeError(
+                            f"Retrospective identity requires a date-keyed summary: {estimate_id}"
+                        )
+                    try:
+                        overlay = _verify_published_payload(
+                            stored, expected[1], summary, inference, identity_policy
+                        )
+                    except ValueError as exc:
+                        raise RuntimeError(
+                            f"PostgreSQL annotated summary differs from Gold: {estimate_id}"
+                        ) from exc
+                    expected[1][RETROSPECTIVE_IDENTITY_KEY] = overlay
+                    valid_summary = True
+                else:
+                    valid_summary = _full_summary_matches(
+                        summary_row, expected[1], estimate.legacy_manifest_hashes
+                    )
                 if summary_row.record_sha256 is not None:
                     valid_summary = valid_summary and _full_summary_digest_matches(
                         summary_row, estimate
@@ -1813,32 +1833,31 @@ def _install_date_summary_constraints(schema: str) -> str:
 
 
 def _reconcile_publication_receipts(root: Path, pairs: dict[PairIds, str]) -> None:
-    catalog = root / "gold" / "_metadata" / "regime_engine"
-    for path in sorted(catalog.glob("run_id=*/publication.json")):
-        original = path.read_bytes()
-        receipt = json.loads(original)
-        if receipt.get("status") != "published":
-            continue
-        ids = receipt.get("estimate_ids")
-        cutoff = receipt.get("as_of_date")
-        run_id = path.parent.name.removeprefix("run_id=")
-        if ids is None:
-            run_path = path.with_name("run.json")
-            if not run_path.is_file():
-                continue
-            metadata = json.loads(run_path.read_text(encoding="utf-8"))
-            if metadata.get("run_id") != run_id:
-                continue
-            ids = metadata.get("estimate_ids")
-            cutoff = cutoff or metadata.get("as_of_date")
-        pair = _pair_ids(ids)
-        if pair is None or pair not in pairs or (cutoff is not None and cutoff != pairs[pair]):
-            continue
+    for path, run_id, original, receipt in _selected_publication_receipts(root, pairs):
         expected_rows = {"4": 1, "5": 1}
         if receipt.get("rows_per_table") != expected_rows:
             _archive_gold_file(root, path, original)
             receipt["rows_per_table"] = expected_rows
             write_publication_receipt(root, run_id, receipt)
+
+
+def _validate_published_pair_candidates(
+    root: Path, gold: dict[int, dict[str, GoldEstimate]], pairs: dict[PairIds, str]
+) -> None:
+    """Validate every run claiming a verified published pair before any repair."""
+    for pair, cutoff in pairs.items():
+        summaries = [
+            gold[k][estimate_id].summary for k, estimate_id in zip((4, 5), pair, strict=True)
+        ]
+        _validate_matching_run_candidates(
+            root,
+            date.fromisoformat(cutoff),
+            {str(k): estimate_id for k, estimate_id in zip((4, 5), pair, strict=True)},
+            summaries,
+            summaries[0].get("state_identity_effective_digests"),
+            None,
+            require_match=False,
+        )
 
 
 def run_summary_migration(
@@ -1875,8 +1894,12 @@ def run_summary_migration(
         session = snapshot.session
         if apply and session is None:
             raise RuntimeError("PostgreSQL preflight did not provide a target identity")
-        all_staged, total_rows, already_summary_only = _verify_published_rows(gold, snapshot.rows)
+        all_staged, total_rows, already_summary_only = _verify_published_rows(
+            gold, snapshot.rows, identity_policy=identity_policy
+        )
         staged = _select_latest_pairs_per_date(gold, all_staged)
+        _validate_published_pair_candidates(root, gold, _publication_pairs(gold, staged))
+        _selected_publication_receipts(root, _publication_pairs(gold, staged))
         _verify_selected_identity_policies(gold, staged, identity_policy)
         estimates = len(staged[4]) + len(staged[5])
         state_rows = sum(
@@ -1943,8 +1966,13 @@ def run_summary_migration(
             migrated_gold = _load_gold(root, **policy_options)
             # Conversion changes the estimate manifest digest, so verify the original
             # rows against the new artifacts and the checksum-verified legacy manifest.
-            all_staged, _, _ = _verify_published_rows(migrated_gold, snapshot.rows)
+            all_staged, _, _ = _verify_published_rows(
+                migrated_gold, snapshot.rows, identity_policy=identity_policy
+            )
             staged = _select_latest_pairs_per_date(migrated_gold, all_staged)
+            _validate_published_pair_candidates(
+                root, migrated_gold, _publication_pairs(migrated_gold, staged)
+            )
             _verify_selected_identity_policies(migrated_gold, staged, identity_policy)
             if cutover:
                 admin.write(
@@ -1965,7 +1993,10 @@ def run_summary_migration(
 
         final_snapshot = _read_database_rows(connection, schema, verify_session=session)
         verified, final_rows, summary_only = _verify_published_rows(
-            migrated_gold, final_snapshot.rows
+            migrated_gold, final_snapshot.rows, identity_policy=identity_policy
+        )
+        _validate_published_pair_candidates(
+            root, migrated_gold, _publication_pairs(migrated_gold, verified)
         )
         if not summary_only or final_rows != estimates or verified != staged:
             raise RuntimeError("PostgreSQL summary-only cutover verification failed")

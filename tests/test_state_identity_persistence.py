@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from copy import deepcopy
 from dataclasses import replace
@@ -17,6 +18,7 @@ from psycopg import sql
 from test_medallion_coverage import FEATURES, _result, _snapshot
 from test_summary_migration import postgres_targets as postgres_targets
 
+from regime_engine import identity_policy as identity_policy_module
 from regime_engine.config import DatabaseSettings
 from regime_engine.dates import exclusive_cutoff
 from regime_engine.identity_policy import IdentityEpoch, feature_tuple_sha256
@@ -32,7 +34,10 @@ from regime_engine.medallion import (
     validate_state_identity,
     write_medallion,
 )
+from regime_engine.policy import FeatureSet, canonical_json
 from regime_engine.publisher import (
+    PublishedIntegrityError,
+    VerifiedIdentityPolicy,
     _has_gold_pair_lineage,
     has_verified_published_pair,
     make_records,
@@ -88,7 +93,7 @@ def _estimate_inputs(as_of, generation, *, reference=False):
     return source, estimate_ids, models
 
 
-def _write(root, as_of, generation, *, reference=False, **options):
+def _write(root, as_of, generation, *, reference=False, lineage_extra=None, **options):
     source, estimate_ids, models = _estimate_inputs(as_of, generation, reference=reference)
     _, summaries = write_medallion(
         root,
@@ -99,7 +104,7 @@ def _write(root, as_of, generation, *, reference=False, **options):
         "source-hash",
         "code-hash",
         estimate_ids,
-        {"source_sha256": "source-hash", "code_sha256": "code-hash"},
+        {"source_sha256": "source-hash", "code_sha256": "code-hash", **(lineage_extra or {})},
         models,
         persist_bronze=False,
         **options,
@@ -426,6 +431,7 @@ def test_mapper_output_from_different_model_is_rejected_at_all_boundaries(
             "regime_engine",
             AS_OF,
             forged_models,
+            medallion_dir=root,
             expected_state_identity_by_k=expected,
             state_identity_context_by_k=contexts,
         )
@@ -619,7 +625,7 @@ def test_invalid_identity_timestamps_fail_before_gold_commit(mapping_inputs, fie
 
 
 def test_postgres_runtime_publication_retry_and_k5_rollback(
-    postgres_targets, tmp_path: Path, persisted_pair
+    postgres_targets, tmp_path: Path, persisted_pair, monkeypatch
 ):
     root, _, models, expected, contexts = persisted_pair
     host = postgres_targets["expected"]
@@ -639,6 +645,71 @@ def test_postgres_runtime_publication_retry_and_k5_rollback(
     password.write_text("unused by local cluster")
     password.chmod(0o600)
     settings = DatabaseSettings(host, 5432, "regime_engine", "regime_writer", password)
+    synthetic_feature_policy = SimpleNamespace(
+        source_sha256="feature-policy",
+        feature_sets={k: FeatureSet(k, f"model_k{k}", FEATURES, FEATURE_HASH) for k in (4, 5)},
+    )
+    monkeypatch.setattr(identity_policy_module, "_FEATURE_POLICY_SHA256", "feature-policy")
+    monkeypatch.setattr(
+        identity_policy_module, "load_feature_policy", lambda _: synthetic_feature_policy
+    )
+    policy_rows = []
+    for k in (4, 5):
+        epoch = contexts[k][0]
+        policy_rows.append(
+            {
+                "k": k,
+                "namespace": epoch.namespace,
+                "policy_id": epoch.policy_id,
+                "effective_cutoff_utc": epoch.effective_cutoff_utc.isoformat(),
+                "reference": {
+                    "estimate_id": epoch.reference_estimate_id,
+                    "manifest_sha256": epoch.manifest_sha256,
+                    "cutoff_utc": epoch.reference_cutoff_utc.isoformat(),
+                    "available_at_utc": epoch.reference_available_at_utc.isoformat(),
+                    "features": list(epoch.features),
+                    "feature_tuple_sha256": epoch.feature_tuple_sha256,
+                },
+                "reviewed_at_utc": epoch.reviewed_at_utc.isoformat(),
+                "approved_at_utc": epoch.approved_at_utc.isoformat(),
+                "matching_thresholds": {
+                    "distance": epoch.distance_threshold,
+                    "ambiguity_margin": epoch.ambiguity_margin,
+                },
+                "identities": [
+                    {"stable_id": stable_id, "label": label, "feature_profile": "Synthetic"}
+                    for stable_id, label in zip(epoch.stable_ids, epoch.labels, strict=True)
+                ],
+            }
+        )
+    raw = canonical_json({"schema_version": "regime-identity-policy.v1", "epochs": policy_rows})
+    policy_path = tmp_path / "identity-policy.json"
+    policy_path.write_bytes(raw)
+    policy_path.with_suffix(".sha256").write_text(hashlib.sha256(raw).hexdigest())
+    policy = VerifiedIdentityPolicy.load(root, policy_path)
+    epochs = {k: policy.registry.epochs_by_k[k][0] for k in (4, 5)}
+    contexts = {k: policy.context(k, epochs[k].effective_digest) for k in (4, 5)}
+    assert all(context is not None for context in contexts.values())
+    expected = {
+        k: {
+            "effective_digest": epoch.effective_digest,
+            "reference_manifest_sha256": epoch.manifest_sha256,
+        }
+        for k, epoch in epochs.items()
+    }
+    _write(
+        root,
+        AS_OF,
+        "reviewed-current",
+        state_identity_by_k={
+            k: (lambda summary, k=k: map_state_identity(summary, *contexts[k])) for k in (4, 5)
+        },
+        expected_state_identity_by_k=expected,
+        state_identity_context_by_k=contexts,
+    )
+    models = {
+        k: _load(root, f"reviewed-current-k{k}", state_identity_context=contexts[k]) for k in (4, 5)
+    }
 
     def active_rows():
         with psycopg.connect(**connection, user="regime_writer") as runtime:
@@ -653,7 +724,7 @@ def test_postgres_runtime_publication_retry_and_k5_rollback(
 
     _write(root, AS_OF, "legacy")
     legacy_pair = {k: _load(root, f"legacy-k{k}") for k in (4, 5)}
-    publish_models(settings, schema, AS_OF, legacy_pair)
+    publish_models(settings, schema, AS_OF, legacy_pair, medallion_dir=root)
     assert has_verified_published_pair(settings, schema, AS_OF, root)
     assert not has_verified_published_pair(
         settings,
@@ -669,6 +740,8 @@ def test_postgres_runtime_publication_retry_and_k5_rollback(
         schema,
         AS_OF,
         models,
+        medallion_dir=root,
+        identity_policy=policy,
         expected_state_identity_by_k=expected,
         state_identity_context_by_k=contexts,
     )
@@ -686,20 +759,23 @@ def test_postgres_runtime_publication_retry_and_k5_rollback(
         root,
         expected_state_identity_by_k=expected,
         state_identity_context_by_k=contexts,
+        identity_policy=policy,
     )
-    catalog_path = root / "gold/_metadata/regime_engine/run_id=current/run.json"
+    catalog_path = root / "gold/_metadata/regime_engine/run_id=reviewed-current/run.json"
     original_catalog = catalog_path.read_text()
     catalog = json.loads(original_catalog)
     catalog["lineage"]["state_identity_effective_digests"] = ["5" * 64, "4" * 64]
     catalog_path.write_text(json.dumps(catalog))
-    assert not has_verified_published_pair(
-        settings,
-        schema,
-        AS_OF,
-        root,
-        expected_state_identity_by_k=expected,
-        state_identity_context_by_k=contexts,
-    )
+    with pytest.raises(PublishedIntegrityError):
+        has_verified_published_pair(
+            settings,
+            schema,
+            AS_OF,
+            root,
+            expected_state_identity_by_k=expected,
+            state_identity_context_by_k=contexts,
+            identity_policy=policy,
+        )
     catalog_path.write_text(original_catalog)
     stale = {5: {"effective_digest": "a" * 64}}
     assert not has_verified_published_pair(
@@ -709,6 +785,7 @@ def test_postgres_runtime_publication_retry_and_k5_rollback(
         root,
         expected_state_identity_by_k=stale,
         state_identity_context_by_k=contexts,
+        identity_policy=policy,
     )
     with pytest.raises(ValueError, match="effective_digest differs"):
         publish_models(
@@ -716,6 +793,8 @@ def test_postgres_runtime_publication_retry_and_k5_rollback(
             schema,
             AS_OF,
             models,
+            medallion_dir=root,
+            identity_policy=policy,
             expected_state_identity_by_k=stale,
             state_identity_context_by_k=contexts,
         )
@@ -725,7 +804,15 @@ def test_postgres_runtime_publication_retry_and_k5_rollback(
     changed["state_identity"]["latest_selected_stable_id"] = "invented"
     malformed[5] = changed, inference
     with pytest.raises(ValueError, match="selected stable ID or label"):
-        publish_models(settings, schema, AS_OF, malformed, state_identity_context_by_k=contexts)
+        publish_models(
+            settings,
+            schema,
+            AS_OF,
+            malformed,
+            medallion_dir=root,
+            identity_policy=policy,
+            state_identity_context_by_k=contexts,
+        )
     assert active_rows() == active
 
     with psycopg.connect(**connection, user="postgres", autocommit=True) as admin:
@@ -733,15 +820,26 @@ def test_postgres_runtime_publication_retry_and_k5_rollback(
             "ALTER TABLE regime_engine.k5 ADD CONSTRAINT reject_test_payload "
             "CHECK (NOT (payload ? 'rollback_probe'))"
         )
-    updated = {
-        k: (dict(summary, rollback_probe=True), states) for k, (summary, states) in models.items()
-    }
+    _write(
+        root,
+        AS_OF,
+        "rollback",
+        lineage_extra={"rollback_probe": True},
+        state_identity_by_k={
+            k: (lambda summary, k=k: map_state_identity(summary, *contexts[k])) for k in (4, 5)
+        },
+        expected_state_identity_by_k=expected,
+        state_identity_context_by_k=contexts,
+    )
+    updated = {k: _load(root, f"rollback-k{k}", state_identity_context=contexts[k]) for k in (4, 5)}
     with pytest.raises(psycopg.errors.CheckViolation, match="reject_test_payload"):
         publish_models(
             settings,
             schema,
             AS_OF,
             updated,
+            medallion_dir=root,
+            identity_policy=policy,
             expected_state_identity_by_k=expected,
             state_identity_context_by_k=contexts,
         )
@@ -752,6 +850,8 @@ def test_postgres_runtime_publication_retry_and_k5_rollback(
         schema,
         AS_OF,
         models,
+        medallion_dir=root,
+        identity_policy=policy,
         expected_state_identity_by_k=expected,
         state_identity_context_by_k=contexts,
     )

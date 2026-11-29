@@ -36,3 +36,17 @@ an earlier epoch's effective digest. Introduce a new epoch with a distinct
 policy ID and effective cutoff after its review and approval; do not rewrite an
 earlier epoch. Review the impact on historical resolution before distributing an
 updated document.
+
+Keep every reviewed epoch that is pinned by a published prospective identity
+or retrospective overlay, together with its verified Gold reference. The epoch
+digest covers review and approval times, feature profiles, and other values that
+the published overlay does not contain. If an epoch is removed or replaced,
+the digest and overlay cannot reconstruct those reviewed inputs. Verification,
+retry, and receipt repair therefore stop before changing the published pair
+when a required epoch is unavailable. Retain earlier epochs when adding a new
+one. Supplying the original, checksum-verified policy and reference restores
+verification.
+
+Retrospective publication uses the earliest reviewed epoch for each K as its
+anchor. Verification recomputes the complete overlay against that epoch. A
+row cannot select another reviewed epoch merely by changing its policy digest.

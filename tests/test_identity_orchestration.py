@@ -234,7 +234,7 @@ def test_separate_jobs_share_one_run_and_skip_without_source(workflow, order, ac
     assert len(w.fetches) == 1
 
 
-def test_legacy_and_wrong_policy_cannot_skip_or_retry(workflow):
+def test_replaced_policy_blocks_annotated_pair_until_original_is_restored(workflow):
     w = workflow
     assert w.latest(current=w.disabled)["newly_published_cutoffs"] == 1
     legacy = _run_catalog(w.settings.medallion_dir, CUTOFF)
@@ -249,16 +249,24 @@ def test_legacy_and_wrong_policy_cannot_skip_or_retry(workflow):
         for record in (json.loads(path.read_bytes()) for path in records)
         if all(record["estimate_ids"][str(k)] in active[k] for k in KS)
     )
+    policy_path = w.settings.identity_policy_path
+    original_policy = policy_path.read_bytes()
+    original_checksum = policy_path.with_suffix(".sha256").read_bytes()
     w.install(w.epoch(4), w.epoch(5, policy_id="test-revised"))
-    assert w.latest()["newly_published_cutoffs"] == 1
-    assert w.fits == [4, 5] * 3
-    revised_ids = {w.db.rows[f"k{k}"][CUTOFF][0]["gold_estimate_manifest_path"] for k in KS}
-    assert revised_ids.isdisjoint(active.values())
+    # The prior epoch is required to authenticate the existing overlay. Its
+    # digest does not contain enough information to reconstruct the policy.
+    with pytest.raises(publisher.PinnedIdentityPolicyUnavailable, match="K=5"):
+        w.latest()
+    assert w.fits == [4, 5] * 2 and len(w.fetches) == 2 and w.db.commits == 2
+    assert {k: w.db.rows[f"k{k}"][CUTOFF][0]["gold_estimate_manifest_path"] for k in KS} == active
     with pytest.raises(RuntimeError, match="effective state identity policies"):
         pipeline.retry_publication(w.settings, old_run)
+    policy_path.write_bytes(original_policy)
+    policy_path.with_suffix(".sha256").write_bytes(original_checksum)
+    assert w.latest()["skipped"] is True
 
 
-def test_no_effective_policy_accepts_legacy_and_rejects_old_active_pair(workflow):
+def test_removed_policy_blocks_replacing_or_skipping_annotated_pair(workflow):
     w = workflow
     w.install(w.epoch(4), w.epoch(5))
     assert w.latest()["newly_published_cutoffs"] == 1
@@ -266,10 +274,11 @@ def test_no_effective_policy_accepts_legacy_and_rejects_old_active_pair(workflow
     w.install(w.epoch(4, effective=NEXT))
     with pytest.raises(RuntimeError, match="effective state identity policies"):
         pipeline.retry_publication(w.settings, active["run_id"])
-    assert w.latest()["newly_published_cutoffs"] == 1
-    assert all("state_identity" not in w.db.rows[f"k{k}"][CUTOFF][0] for k in KS)
-    assert w.latest()["skipped"] is True
-    assert w.latest(current=w.disabled)["skipped"] is True
+    with pytest.raises(publisher.PinnedIdentityPolicyUnavailable):
+        w.latest()
+    with pytest.raises(publisher.PinnedIdentityPolicyUnavailable):
+        w.latest(current=w.disabled)
+    assert w.fits == [4, 5] and len(w.fetches) == 1 and w.db.commits == 1
 
 
 def test_registry_checksum_failure_precedes_source_and_fit(workflow):
@@ -602,8 +611,8 @@ def test_skip_rejects_catalog_policy_pair_contradiction(workflow):
     )
     record["lineage"][pipeline.IDENTITY_PAIR_KEY] = ["a" * 64, "b" * 64]
     path.write_text(json.dumps(record))
-    result = w.latest()
-    assert not result.get("skipped", False)
+    with pytest.raises(publisher.PublishedIntegrityError):
+        w.latest()
 
 
 def test_skip_does_not_repair_a_different_published_generation(workflow):

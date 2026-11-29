@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 from datetime import date
@@ -230,7 +229,7 @@ def test_one_model_stages_gold_and_reports_partner_pending(tmp_path, monkeypatch
     monkeypatch.setattr(
         pipeline, "_estimate_ids_for_date", lambda *args: {4: "estimate-k4", 5: "estimate-k5"}
     )
-    monkeypatch.setattr(pipeline, "load_existing_estimate", lambda *args: None)
+    monkeypatch.setattr(pipeline, "load_existing_estimate", lambda *args, **kwargs: None)
     monkeypatch.setattr(pipeline, "clear_uncommitted_estimate", lambda *args: None)
     monkeypatch.setattr(pipeline, "fit_model", lambda k, *args, **kwargs: fake_fit_result(k))
     monkeypatch.setattr(
@@ -243,7 +242,9 @@ def test_one_model_stages_gold_and_reports_partner_pending(tmp_path, monkeypatch
 
     monkeypatch.setattr(pipeline, "write_medallion", write_medallion)
     run_status: list[tuple] = []
-    monkeypatch.setattr(pipeline, "write_run_status", lambda *args: run_status.append(args))
+    monkeypatch.setattr(
+        pipeline, "write_run_status", lambda *args, **kwargs: run_status.append(args)
+    )
     result = pipeline._run_one_date(
         settings,
         source,
@@ -269,12 +270,12 @@ def test_one_model_stages_gold_and_reports_partner_pending(tmp_path, monkeypatch
 
 def test_one_model_fit_failure_is_recorded_without_publishing(tmp_path, monkeypatch) -> None:
     settings = SimpleNamespace(medallion_dir=tmp_path, max_source_age_days=7)
-    monkeypatch.setattr(pipeline, "load_existing_estimate", lambda *args: None)
+    monkeypatch.setattr(pipeline, "load_existing_estimate", lambda *args, **kwargs: None)
     monkeypatch.setattr(pipeline, "clear_uncommitted_estimate", lambda *args: None)
     monkeypatch.setattr(
         pipeline, "fit_model", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("fit"))
     )
-    monkeypatch.setattr(pipeline, "write_run_status", lambda *args: None)
+    monkeypatch.setattr(pipeline, "write_run_status", lambda *args, **kwargs: None)
     result = pipeline._run_one_date(
         settings,
         source_snapshot(),
@@ -305,12 +306,12 @@ def test_one_date_publishes_when_both_models_fit(tmp_path, monkeypatch) -> None:
     )
     cache_reads: dict[str, int] = {"estimate-k4": 0, "estimate-k5": 0}
 
-    def load_verified(_root, estimate_id, _identity):
+    def load_verified(_root, estimate_id, _identity, **kwargs):
         cache_reads[estimate_id] += 1
         if cache_reads[estimate_id] == 1:
             return None
         return (
-            {"estimate_id": estimate_id, "latest_confidence": 0.75},
+            {"estimate_id": estimate_id, "latest_confidence": 0.75, "code_sha256": "code-hash"},
             pd.DataFrame({"selected_state": [0, 1]}),
         )
 
@@ -336,10 +337,12 @@ def test_one_date_publishes_when_both_models_fit(tmp_path, monkeypatch) -> None:
             },
         ),
     )
-    monkeypatch.setattr(pipeline, "write_run_status", lambda *args: None)
+    monkeypatch.setattr(pipeline, "write_run_status", lambda *args, **kwargs: None)
     monkeypatch.setattr(pipeline, "write_publication_receipt", lambda *args: None)
     published_models: list[dict] = []
-    monkeypatch.setattr(pipeline, "publish_models", lambda *args: published_models.append(args[3]))
+    monkeypatch.setattr(
+        pipeline, "publish_models", lambda *args, **kwargs: published_models.append(args[3])
+    )
 
     result = pipeline._run_one_date(
         settings,
@@ -376,7 +379,7 @@ def test_fresh_fit_is_not_published_if_committed_gold_fails_verification(
     monkeypatch.setattr(
         pipeline, "_estimate_ids_for_date", lambda *args: {4: "estimate-k4", 5: "estimate-k5"}
     )
-    monkeypatch.setattr(pipeline, "load_existing_estimate", lambda *args: None)
+    monkeypatch.setattr(pipeline, "load_existing_estimate", lambda *args, **kwargs: None)
     monkeypatch.setattr(pipeline, "clear_uncommitted_estimate", lambda *args: None)
     monkeypatch.setattr(pipeline, "fit_model", lambda k, *args, **kwargs: fake_fit_result(k))
     monkeypatch.setattr(
@@ -387,11 +390,11 @@ def test_fresh_fit_is_not_published_if_committed_gold_fails_verification(
         "write_medallion",
         lambda *args, **kwargs: (tmp_path, {4: {}, 5: {}}),
     )
-    monkeypatch.setattr(pipeline, "write_run_status", lambda *args: None)
+    monkeypatch.setattr(pipeline, "write_run_status", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         pipeline,
         "publish_models",
-        lambda *args: pytest.fail("unverified Gold must not be published"),
+        lambda *args, **kwargs: pytest.fail("unverified Gold must not be published"),
     )
 
     with pytest.raises(RuntimeError, match="failed verification before publication"):
@@ -424,15 +427,15 @@ def test_one_date_published_cache_reconciles_without_refitting(tmp_path, monkeyp
     monkeypatch.setattr(
         pipeline,
         "load_existing_estimate",
-        lambda _root, estimate_id, _identity: (
-            {"estimate_id": estimate_id},
+        lambda _root, estimate_id, _identity, **kwargs: (
+            {"estimate_id": estimate_id, "code_sha256": "code-hash"},
             pd.DataFrame({"selected_state": [0]}),
         ),
     )
-    monkeypatch.setattr(pipeline, "register_estimate_in_run", lambda *args: None)
-    monkeypatch.setattr(pipeline, "publish_models", lambda *args: None)
+    monkeypatch.setattr(pipeline, "_register_pinned_estimate", lambda *args: None)
+    monkeypatch.setattr(pipeline, "publish_models", lambda *args, **kwargs: None)
     monkeypatch.setattr(pipeline, "write_publication_receipt", lambda *args: None)
-    monkeypatch.setattr(pipeline, "write_run_status", lambda *args: None)
+    monkeypatch.setattr(pipeline, "write_run_status", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         pipeline,
         "fit_model",
@@ -464,7 +467,7 @@ def test_published_estimate_with_missing_gold_fails_closed(tmp_path, monkeypatch
     monkeypatch.setattr(
         pipeline, "_estimate_ids_for_date", lambda *args: {4: "estimate-k4", 5: "estimate-k5"}
     )
-    monkeypatch.setattr(pipeline, "load_existing_estimate", lambda *args: None)
+    monkeypatch.setattr(pipeline, "load_existing_estimate", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         pipeline,
         "clear_uncommitted_estimate",
@@ -502,7 +505,7 @@ def test_training_start_date_trims_expanding_window_and_is_recorded(tmp_path, mo
     )
     source = source_snapshot(count=800)
     fitted: dict[str, object] = {}
-    monkeypatch.setattr(pipeline, "load_existing_estimate", lambda *args: None)
+    monkeypatch.setattr(pipeline, "load_existing_estimate", lambda *args, **kwargs: None)
     monkeypatch.setattr(pipeline, "clear_uncommitted_estimate", lambda *args: None)
 
     def fit(_k, values, _available, **_kwargs):
@@ -518,7 +521,7 @@ def test_training_start_date_trims_expanding_window_and_is_recorded(tmp_path, mo
         "write_medallion",
         lambda *args, **kwargs: (tmp_path, {4: {"estimate_id": "estimate-k4"}}),
     )
-    monkeypatch.setattr(pipeline, "write_run_status", lambda *args: None)
+    monkeypatch.setattr(pipeline, "write_run_status", lambda *args, **kwargs: None)
 
     pipeline._run_one_date(
         settings,
@@ -564,7 +567,7 @@ def test_k5_only_source_revision_changes_shared_k4_k5_identity(tmp_path, monkeyp
         return original_identity(as_of, source_hashes, *args)
 
     monkeypatch.setattr(pipeline, "_estimate_ids_for_date", capture_identity)
-    monkeypatch.setattr(pipeline, "load_existing_estimate", lambda *args: None)
+    monkeypatch.setattr(pipeline, "load_existing_estimate", lambda *args, **kwargs: None)
     monkeypatch.setattr(pipeline, "clear_uncommitted_estimate", lambda *args: None)
     monkeypatch.setattr(pipeline, "fit_model", lambda k, *args, **kwargs: fake_fit_result(k))
     monkeypatch.setattr(
@@ -575,7 +578,7 @@ def test_k5_only_source_revision_changes_shared_k4_k5_identity(tmp_path, monkeyp
         "write_medallion",
         lambda *args, **kwargs: (tmp_path, {4: {"estimate_id": "estimate-k4"}}),
     )
-    monkeypatch.setattr(pipeline, "write_run_status", lambda *args: None)
+    monkeypatch.setattr(pipeline, "write_run_status", lambda *args, **kwargs: None)
 
     def run(source: SourceSnapshot) -> None:
         pipeline._run_one_date(
@@ -634,17 +637,19 @@ def test_one_date_resumes_matching_gold_pair_without_refitting(tmp_path, monkeyp
 
     cached_identities = []
 
-    def cached(_root, estimate_id, identity):
+    def cached(_root, estimate_id, identity, **kwargs):
         cached_identities.append(identity)
-        return {"estimate_id": estimate_id, "latest_confidence": 0.9}, pd.DataFrame(
-            {"selected_state": [0, 1]}
-        )
+        return {
+            "estimate_id": estimate_id,
+            "latest_confidence": 0.9,
+            "code_sha256": "code-hash",
+        }, pd.DataFrame({"selected_state": [0, 1]})
 
     monkeypatch.setattr(pipeline, "load_existing_estimate", cached)
-    monkeypatch.setattr(pipeline, "register_estimate_in_run", lambda *args: None)
-    monkeypatch.setattr(pipeline, "write_run_status", lambda *args: None)
+    monkeypatch.setattr(pipeline, "_register_pinned_estimate", lambda *args: None)
+    monkeypatch.setattr(pipeline, "write_run_status", lambda *args, **kwargs: None)
     monkeypatch.setattr(pipeline, "write_publication_receipt", lambda *args: None)
-    monkeypatch.setattr(pipeline, "publish_models", lambda *args: None)
+    monkeypatch.setattr(pipeline, "publish_models", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         pipeline,
         "fit_model",
@@ -676,14 +681,14 @@ def test_one_date_resumes_matching_gold_pair_without_refitting(tmp_path, monkeyp
 
 def test_one_date_rejects_too_short_training_history(tmp_path, monkeypatch) -> None:
     settings = SimpleNamespace(medallion_dir=tmp_path, max_source_age_days=7)
-    monkeypatch.setattr(pipeline, "load_existing_estimate", lambda *args: None)
+    monkeypatch.setattr(pipeline, "load_existing_estimate", lambda *args, **kwargs: None)
     monkeypatch.setattr(pipeline, "clear_uncommitted_estimate", lambda *args: None)
     monkeypatch.setattr(
         pipeline,
         "fit_model",
         lambda *args, **kwargs: pytest.fail("short data must be rejected before fitting"),
     )
-    monkeypatch.setattr(pipeline, "write_run_status", lambda *args: None)
+    monkeypatch.setattr(pipeline, "write_run_status", lambda *args, **kwargs: None)
     result = pipeline._run_one_date(
         settings,
         source_snapshot(count=10),
@@ -713,11 +718,13 @@ def test_one_date_records_publication_failure_and_reraises(tmp_path, monkeypatch
     )
     cache_reads: dict[str, int] = {"estimate-k4": 0, "estimate-k5": 0}
 
-    def load_verified(_root, estimate_id, _identity):
+    def load_verified(_root, estimate_id, _identity, **kwargs):
         cache_reads[estimate_id] += 1
         if cache_reads[estimate_id] == 1:
             return None
-        return {"estimate_id": estimate_id}, pd.DataFrame({"selected_state": [0]})
+        return {"estimate_id": estimate_id, "code_sha256": "code-hash"}, pd.DataFrame(
+            {"selected_state": [0]}
+        )
 
     monkeypatch.setattr(pipeline, "load_existing_estimate", load_verified)
     monkeypatch.setattr(pipeline, "clear_uncommitted_estimate", lambda *args: None)
@@ -737,7 +744,7 @@ def test_one_date_records_publication_failure_and_reraises(tmp_path, monkeypatch
     monkeypatch.setattr(
         pipeline,
         "write_run_status",
-        lambda *args: statuses.append(args[5]),
+        lambda *args, **kwargs: statuses.append(args[5]),
     )
     receipts: list[dict] = []
     monkeypatch.setattr(
@@ -748,7 +755,7 @@ def test_one_date_records_publication_failure_and_reraises(tmp_path, monkeypatch
     monkeypatch.setattr(
         pipeline,
         "publish_models",
-        lambda *args: (_ for _ in ()).throw(RuntimeError("database offline")),
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("database offline")),
     )
     with pytest.raises(RuntimeError, match="database offline"):
         pipeline._run_one_date(
@@ -830,11 +837,12 @@ def test_run_compute_fetches_source_and_persists_one_bronze_snapshot(tmp_path, m
     monkeypatch.setattr(pipeline, "_code_sha256", lambda: "code")
     monkeypatch.setattr(pipeline, "_runtime_versions", lambda: {"python": "3.15"})
     monkeypatch.setattr(pipeline, "model_configuration", lambda: {"seeds": [1]})
-    monkeypatch.setattr(
-        pipeline,
-        "_run_one_date",
-        lambda *args, **kwargs: {"published": True, "failures": {}},
-    )
+
+    def run_one(*args, **kwargs):
+        kwargs["before_work"]()
+        return {"published": True, "failures": {}}
+
+    monkeypatch.setattr(pipeline, "_run_one_date", run_one)
 
     result = pipeline.run_compute(settings, date(2026, 11, 24), 6, dry_run=False)
     assert result["published"] is True
@@ -928,6 +936,7 @@ def test_last_only_skips_verified_date_pair_before_loading_source_or_policy(
         destination_schema="regime_engine",
     )
     monkeypatch.setattr(publisher, "has_verified_published_pair", lambda *args: True)
+    monkeypatch.setattr(pipeline, "_repair_published_run_metadata", lambda *args: None)
     monkeypatch.setattr(
         pipeline, "load_feature_policy", lambda *_: pytest.fail("skip happens before source work")
     )
@@ -970,7 +979,7 @@ def test_one_date_dry_run_skips_all_persistence(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(
         pipeline,
         "load_existing_estimate",
-        lambda *args: pytest.fail("dry run does not read saved Gold estimates"),
+        lambda *args, **kwargs: pytest.fail("dry run does not read saved Gold estimates"),
     )
     monkeypatch.setattr(pipeline, "fit_model", lambda k, *args, **kwargs: fake_fit_result(k))
     monkeypatch.setattr(
@@ -986,7 +995,7 @@ def test_one_date_dry_run_skips_all_persistence(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(
         pipeline,
         "write_run_status",
-        lambda *args: pytest.fail("dry run cannot write status"),
+        lambda *args, **kwargs: pytest.fail("dry run cannot write status"),
     )
 
     result = pipeline._run_one_date(
@@ -1300,7 +1309,7 @@ def test_retry_reconciles_verified_pair_and_preserves_evidence(
     )
     published = []
 
-    def publish(_settings, _schema, _day, models):
+    def publish(_settings, _schema, _day, models, **kwargs):
         catalog = pd.read_parquet(catalog_path)
         for k, (summary, inference) in models.items():
             assert summary["source_sha256"] == (f"source-k{k}" if legacy else "global-source")
@@ -1318,23 +1327,27 @@ def test_retry_reconciles_verified_pair_and_preserves_evidence(
     receipt = json.loads((run_root / "publication.json").read_text())
     assert receipt["rows_per_table"] == {"4": 1, "5": 1}
     catalog = pd.read_parquet(catalog_path)
-    assert set(catalog["record_type"]) == {"summary"}
+    assert set(catalog["record_type"]) == (
+        {
+            "state_timeline",
+            "forecast",
+            "serialized_model",
+            "model_parameters",
+            "model_parameters_json",
+        }
+        if legacy
+        else {"summary"}
+    )
     assert set(catalog["source_sha256"]) == {"global-source"}
     for record in catalog.loc[catalog["artifact_type"] == "inference_summary"].to_dict("records"):
         output = tmp_path / record["path"]
-        assert (output != paths[record["k"]]) == legacy
-        assert len(pd.read_parquet(output)) == record["row_count"] == 1
-        assert record["schema_version"] == "regime-inference-summary.v1"
+        assert output == paths[record["k"]]
+        assert len(pd.read_parquet(output)) == record["row_count"]
+        assert record["schema_version"] == (
+            "filtered-state-timeline.v1" if legacy else "regime-inference-summary.v1"
+        )
     for path, data in evidence.items():
-        if legacy and path.name == "manifest.parquet":
-            archive_root = medallion._external_archive_root(tmp_path) / "files"
-            old_hash = hashlib.sha256(data).hexdigest()
-            assert list(archive_root.rglob(f"{old_hash}.parquet"))
-            assert data != path.read_bytes()
-        elif legacy and path in paths.values():
-            assert not path.exists()
-        else:
-            assert path.read_bytes() == data
+        assert path.read_bytes() == data
     archive_root = medallion._external_archive_root(tmp_path) / "files"
     archived = list(archive_root.glob("gold/_metadata/regime_engine/run_id=run-pair/*.parquet"))
     assert len(archived) == int(old_catalog is not None)
@@ -1399,7 +1412,9 @@ def test_retry_fails_closed_without_verified_history(tmp_path, monkeypatch, prob
             manifest["record_type"] = "summary"
         manifest.to_parquet(manifest_path, index=False)
     monkeypatch.setattr(
-        pipeline, "publish_models", lambda *args: pytest.fail("must fail before publication")
+        pipeline,
+        "publish_models",
+        lambda *args, **kwargs: pytest.fail("must fail before publication"),
     )
     settings = SimpleNamespace(medallion_dir=tmp_path)
     with pytest.raises(
@@ -1443,7 +1458,9 @@ def test_retry_after_gold_migration_verifies_both_source_hashes(
         medallion_dir=tmp_path, destination=object(), destination_schema="regime_engine"
     )
     published = []
-    monkeypatch.setattr(pipeline, "publish_models", lambda *args: published.append(args[3]))
+    monkeypatch.setattr(
+        pipeline, "publish_models", lambda *args, **kwargs: published.append(args[3])
+    )
     if problem:
         before = (run_root / "manifest.parquet").read_bytes()
         with pytest.raises(RuntimeError, match="identity mismatch for source_sha256"):
