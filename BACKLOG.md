@@ -99,9 +99,9 @@ Add the versioned `state_persistence` object to each Gold model summary and the 
 
 Validate and privately archive every pre-migration PostgreSQL row against checksum-verified Gold, then retain only the latest complete verified K4/K5 pair per date. Migration 007 installed `as_of_date TIMESTAMPTZ PRIMARY KEY`, `payload JSONB`, and `published_at TIMESTAMPTZ`; no estimate identity/hash/type keys are stored in active columns or payloads. Backfill all Tuesdays from 2010-01-05 through the latest fully closed Tuesday, then install two local `.venv` cron entries for Europe/Amsterdam: K4 at Tuesday 17:00 and K5 at Tuesday 17:01, each using `--cpus auto --compute_missing_only` and the shared blocking compute lock.
 
-### RE-010 — Local summary IDs — implemented in migration 008, pending deployment
+### RE-010 — Local summary IDs — deployed 2026-11-29
 
-Add an independent `BIGINT GENERATED ALWAYS AS IDENTITY` primary key to each active table and retain a unique UTC-midnight publication date. Backfill IDs transactionally, preserve the existing publication data, and keep date upserts stable. Grant `regime_writer` sequence `SELECT` for CLI position verification, without `USAGE` or `nextval`. The database still uses two tables with no foreign keys. Migration 008 has not been run against the deployed database.
+Each active table has an independent `BIGINT GENERATED ALWAYS AS IDENTITY` primary key and a unique UTC-midnight publication date. Migration 008 backfilled IDs transactionally and grants `regime_writer` sequence `SELECT` for CLI position verification, without `USAGE` or `nextval`. The database still has exactly two tables and no foreign keys. Deployment verification retained all 882 rows per table and matched the pre-migration date, payload, and publication-time digests; IDs are unique from 1 through 882 in each table.
 
 ## 7. Acceptance
 
