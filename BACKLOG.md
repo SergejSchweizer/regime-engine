@@ -137,16 +137,18 @@ The matcher accepts pair-specific roundoff up to eight float64 epsilons times th
 
 Policy loading, validation, reference verification and review guidance are implemented. The reviewed reference epochs and their activation remain pending the forward replay and rollout.
 
-### RE-014 — PR: Deterministic identity mapping — planned
+### RE-014 — PR: Deterministic identity mapping — implemented
 
 **Depends on:** RE-012 and RE-013. Map each local state directly to the applicable fixed reference with the existing native-coordinate Gaussian distance and global one-to-one assignment; use pinned thresholds and keep previous-week comparison as a separate diagnostic.
 
 **Acceptance:**
 
-- [ ] Permuting local state indices preserves stable IDs, labels and associated probabilities; matches are one-to-one and deterministic across retries and execution order.
-- [ ] Distinguish `matched`, `ambiguous`, `unmatched`, and no applicable policy; unresolved identities and labels are null, with distances and reasons available. Never force a label or treat HMM posterior confidence as match confidence.
-- [ ] Gradual drift, ties, competition for an anchor, skipped weeks, changed feature tuples and invalid covariance fail or resolve explicitly; no transitive chain silently changes an identity.
-- [ ] State matching does not alter model parameters, local state IDs, inference values, or training.
+- [x] Permuting local state indices preserves stable IDs, labels and associated probabilities; matches are one-to-one and deterministic across retries and execution order.
+- [x] Distinguish `matched`, `ambiguous`, `unmatched`, and no applicable policy; unresolved identities and labels are null, with distances and reasons available. Never force a label or treat HMM posterior confidence as match confidence.
+- [x] Gradual drift, ties, competition for an anchor, skipped weeks, changed feature tuples and invalid covariance fail or resolve explicitly; no transitive chain silently changes an identity.
+- [x] State matching does not alter model parameters, local state IDs, inference values, or training.
+
+The mapper applies pinned per-epoch thresholds and preserves local indices. Review covered ambiguous assignments, cutoff validation, and exact assignment losses at extreme thresholds.
 
 ### RE-015 — PR: Forward replay and anchor selection report — planned
 
