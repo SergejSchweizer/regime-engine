@@ -10,6 +10,8 @@ from regime_engine.dates import WEEKDAYS, latest_closed_weekday
 from regime_engine.logging_config import configure_logging
 from regime_engine.parallelism import available_cpu_count, parse_cpu_count
 from regime_engine.pipeline import (
+    _error_detail,
+    _log_exception,
     compare_estimates,
     retry_publication,
     run_compute,
@@ -74,14 +76,14 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help=(
             "Compute only the latest fully closed Tuesday; skip only an already-published "
-            "K4/K5 date pair verified against Gold."
+            "K4/K5 date pair verified against Gold and the effective identity policies."
         ),
     )
     parser.add_argument(
         "--retry-run-id",
         help=(
             "Republish a completed Gold estimate by run ID without reading "
-            "macro_loader or refitting."
+            "macro_loader or refitting; the saved pair must match current cutoff policy."
         ),
     )
     parser.add_argument(
@@ -124,7 +126,7 @@ def main() -> int:
         try:
             result = compare_estimates(settings, current_id, reference_id)
         except Exception as exc:
-            print(f"state matching failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+            print(f"state matching failed: {_error_detail(exc)}", file=sys.stderr)
             return 1
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0
@@ -172,8 +174,8 @@ def main() -> int:
             )
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 1 if result.get("failed_cutoffs", 0) or result.get("failures") else 0
-    except Exception:
-        logger.exception("compute_failed as_of_date=%s", as_of_date)
+    except Exception as exc:
+        _log_exception(logger, "compute_failed as_of_date=%s", exc, as_of_date)
         return 1
 
 

@@ -28,7 +28,7 @@ def test_compare_estimates_loads_both_verified_gold_summaries(monkeypatch, tmp_p
         received.extend((current, reference))
         return {"schema_version": "regime-state-matching.v1"}
 
-    monkeypatch.setattr(pipeline, "load_existing_estimate", load)
+    monkeypatch.setattr(pipeline, "load_verified_model_estimate", load)
     monkeypatch.setattr(state_matching, "compare_summaries", compare)
 
     result = pipeline.compare_estimates(
@@ -41,7 +41,7 @@ def test_compare_estimates_loads_both_verified_gold_summaries(monkeypatch, tmp_p
 
 
 def test_compare_estimates_rejects_missing_or_unverified_gold(monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr(pipeline, "load_existing_estimate", lambda *args: None)
+    monkeypatch.setattr(pipeline, "load_verified_model_estimate", lambda *args: None)
 
     with pytest.raises(FileNotFoundError, match="Verified Gold estimate is missing"):
         pipeline.compare_estimates(

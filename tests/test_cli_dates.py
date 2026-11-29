@@ -135,7 +135,7 @@ def test_compare_cli_uses_default_matcher_thresholds(monkeypatch, capsys, tmp_pa
             "state_covariances_native": [[[1.0]]],
         }, None
 
-    monkeypatch.setattr(pipeline, "load_existing_estimate", load_summary)
+    monkeypatch.setattr(pipeline, "load_verified_model_estimate", load_summary)
 
     assert compute_regimes.main() == 0
     result = json.loads(capsys.readouterr().out)
