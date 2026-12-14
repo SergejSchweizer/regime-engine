@@ -66,7 +66,7 @@ def get_settings() -> Settings:
     return Settings(
         source=DatabaseSettings(
             host=os.environ.get("MACRO_DB_HOST", "10.10.1.3"),
-            port=_env_int("MACRO_DB_PORT", 54321),
+            port=_env_int("MACRO_DB_PORT", 5432),
             database=os.environ.get("MACRO_DB_NAME", "macro_loader"),
             user=os.environ.get("MACRO_DB_USER", "macro_reader"),
             password_file=_env_path(
@@ -75,7 +75,7 @@ def get_settings() -> Settings:
         ),
         destination=DatabaseSettings(
             host=os.environ.get("REGIME_DB_HOST", "10.10.1.3"),
-            port=_env_int("REGIME_DB_PORT", 54321),
+            port=_env_int("REGIME_DB_PORT", 5432),
             database=os.environ.get("REGIME_DB_NAME", "regime_engine"),
             user=os.environ.get("REGIME_DB_USER", "regime_writer"),
             password_file=_env_path(

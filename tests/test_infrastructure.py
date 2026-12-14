@@ -48,10 +48,11 @@ def test_settings_defaults_and_environment_paths(monkeypatch, tmp_path):
     defaults = config.get_settings()
     assert (defaults.source.host, defaults.source.port, defaults.source.database) == (
         "10.10.1.3",
-        54321,
+        5432,
         "macro_loader",
     )
     assert defaults.source.user == "macro_reader"
+    assert (defaults.destination.host, defaults.destination.port) == ("10.10.1.3", 5432)
     assert defaults.destination.database == "regime_engine"
     assert defaults.destination.user == "regime_writer"
     assert defaults.source_schema == "macro_loader"
@@ -68,6 +69,7 @@ def test_settings_defaults_and_environment_paths(monkeypatch, tmp_path):
     custom = tmp_path / "custom" / "secret"
     monkeypatch.setenv("MACRO_DB_HOST", "source.example")
     monkeypatch.setenv("MACRO_DB_PORT", "6432")
+    monkeypatch.setenv("REGIME_DB_PORT", "7432")
     monkeypatch.setenv("REGIME_DB_NAME", "custom_db")
     monkeypatch.setenv("REGIME_DB_PASSWORD_FILE", "~/secret")
     monkeypatch.setenv("MACRO_DB_SCHEMA", "other_schema")
@@ -80,6 +82,7 @@ def test_settings_defaults_and_environment_paths(monkeypatch, tmp_path):
     monkeypatch.setenv("REGIME_TRAINING_START_DATE", "2008-03-04")
     settings = config.get_settings()
     assert settings.source.host == "source.example" and settings.source.port == 6432
+    assert settings.destination.port == 7432
     assert settings.destination.database == "custom_db"
     assert settings.destination.password_file == tmp_path / "home" / "secret"
     assert settings.source_schema == "other_schema" and settings.source_relation == "other_relation"

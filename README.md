@@ -13,7 +13,7 @@ For each Tuesday, the job still applies the observation timestamp and generated 
 - Read-only source: database `macro_loader`, relation `macro_loader.macro_features`, role `macro_reader`.
 - Source columns: `timestamp_m1`, `available_at_utc`, `feature_name`, and `value`.
 - Destination: one database `regime_engine`, schema `regime_engine`, tables `k4` and `k5`, role `regime_writer`.
-- Both connections default to `10.10.1.3:54321` with TLS disabled.
+- Both PostgreSQL connections default to `10.10.1.3:5432` with TLS disabled.
 - Passwords are read from `~/.config/regime-engine/macro_reader_password` and `~/.config/regime-engine/regime_writer_password`. Keep each file mode `0600`; credentials are not stored in the repository, `.env`, or logs.
 
 The ordered features for each K are pinned in [data/engine_eval_feature_policy_v1.json](data/engine_eval_feature_policy_v1.json). Their hashes are checked before a run; `REGIME_FEATURE_POLICY` cannot override this repository-tracked policy.
