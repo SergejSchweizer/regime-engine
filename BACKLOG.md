@@ -1,6 +1,6 @@
 # Regime Engine — Compute-Only Backlog
 
-Status: RE-001 through RE-011 are deployed; implementation, acceptance tests, full Tuesday backfill, and PostgreSQL/Gold population audits are complete. Sequential K4/K5 cron entries are active. RE-012 and RE-014 through RE-017 infrastructure are implemented, and the RE-018 rollout rehearsal passed. The candidate policy and labels are technically reviewed, with the user's selection of K5's 2023-11-28 anchor. The reviewed policy is configured in both production cron jobs. The first eligible production pair has not yet run.
+Status: RE-001 through RE-011 are deployed; implementation, acceptance tests, full Tuesday backfill, and PostgreSQL/Gold population audits are complete. Sequential K4/K5 cron entries are active. RE-012 and RE-014 through RE-017 infrastructure are implemented, and the RE-018 rollout rehearsal passed. The candidate policy and labels are technically reviewed, with the user's selection of K5's 2023-11-28 anchor. The reviewed policy is configured in both production cron jobs. The first eligible production pair ran on December 8, 2026 and was verified against Gold and the effective policy.
 Scope: point-in-time estimates for every Tuesday starting 2010-01-05, K=4 and K=5 with fixed local feature lists, expanding windows ending at each `available_at` cutoff, Gold medallion persistence, and PostgreSQL publication. There is no model evaluation, holdout/OOS split, feature selection, model ranking, or image generation.
 
 ## 1. Target behavior
@@ -32,7 +32,7 @@ The upstream selection policy recorded in the local snapshot is TRAIN-only; OOS 
 
 ## 3. Source, medallion, and cutoff rules
 
-- Source PostgreSQL access is read-only: database `macro_loader`, materialized view `macro_loader.macro_features`, columns `timestamp_m1`, `available_at_utc`, `feature_name`, and `value`. Use the `macro_reader` role; its password is loaded only from a protected secret file. Host/port default to `10.10.1.3:5432`, TLS disabled, and remain deployment-configurable.
+- Source PostgreSQL access is read-only. Derive only the fixed K4/K5 features on demand from the required `macro_loader.macro_raw_*` tables as `macro_reader`. The password is loaded from a protected secret file. Host and port default to `10.10.1.3:5432` with TLS disabled and remain deployment-configurable.
 - Bronze stores an immutable Parquet snapshot with source identity, capture time, cutoff, `available_at` range, row counts, and SHA-256. It preserves original observation and availability timestamps and nulls.
 - Silver projects the exact ordered feature list separately for K4 and K5, retains complete cases without filling or interpolation, and stores source-row mapping and coverage counts. Scaler values are computed from this cutoff's expanding window only.
 - Gold stores one immutable estimate per K and cutoff, keyed by a deterministic estimate ID derived from K, cutoff, fixed feature tuple/hash, source-prefix hash, statistical config, and code revision. It contains the complete HMM fit and current filtered state data; the PostgreSQL summary references the verified Gold estimate manifest path and SHA-256.
@@ -69,7 +69,7 @@ Deliver the single `compute_regimes.py` entry point, argument validation, UTC cu
 
 ### RE-002 — Bronze source snapshot — implemented; full backfill verified
 
-Deliver repeatable-read, read-only extraction from `macro_loader.macro_features` using `available_at_utc`, deterministic as-of row selection, immutable Parquet snapshot, and manifest/checksum. Reject a stale source for scheduled runs; make any historical override explicit.
+Deliver repeatable-read, read-only feature extraction using `available_at_utc`, deterministic as-of row selection, an immutable Parquet snapshot, and a checksummed manifest. The default computes the pinned features from raw tables. Reject a stale source for scheduled runs and make any historical override explicit.
 
 ### RE-003 — Silver projection and expanding-window planner — implemented; full backfill verified
 
@@ -109,7 +109,7 @@ Migration 009 rebuilds K4 and K5 atomically to place `id` at physical position 1
 
 ### Planned PRs — stable regime identities and English labels
 
-RE-012 through RE-018 are implemented as described below; the first eligible prospective production pair remains to be verified. Separately, the user authorized retrospective labeling of the existing PostgreSQL cohort, which was completed on 2026-11-29. Keep the current compute-only pipeline, fixed per-K features, two PostgreSQL summary tables, existing local state indices, and no weekly plots. A stable identity refers to a comparable emission regime, while `state_persistence` describes dwell and occupancy; neither guarantees that a regime cannot change. K4 and K5 have separate identity namespaces. The short English labels below were initial hypotheses for review against the selected reference, not claims about ETF returns.
+RE-012 through RE-018 are implemented as described below; the first eligible prospective production pair has been verified. Separately, the user authorized retrospective labeling of the existing PostgreSQL cohort, which was completed on 2026-11-29. Keep the current compute-only pipeline, fixed per-K features, two PostgreSQL summary tables, existing local state indices, and no weekly plots. A stable identity refers to a comparable emission regime, while `state_persistence` describes dwell and occupancy; neither guarantees that a regime cannot change. K4 and K5 have separate identity namespaces. The short English labels below were initial hypotheses for review against the selected reference, not claims about ETF returns.
 
 Candidate labels for the 2026-11-24 local states: K4: state 0 `Mid USD+`, state 1 `Mid USD-`, state 2 `Stress`, state 3 `Calm USD+`; K5: state 0 `Calm USD+`, state 1 `Calm USD-`, state 2 `High USD-`, state 3 `Stress`, state 4 `Mid USD+`. `USD+`/`USD-` mean relatively high/low USD index levels, not direction of change. An approved anchor can assign different stable IDs and labels; names must remain concise, English, interpretable, and unique within each K and policy version.
 
@@ -163,7 +163,7 @@ The mapper applies pinned per-epoch thresholds and preserves local indices. Revi
 
 The prepared candidate pins the technically reviewed 2023-11-28 references. The replay reports K4 selected-state matches of 152/152; K5 has 42/47 (89.36%) in 2026 and 6/8 (75%) in the latest eight weeks, below the illustrative 90% floor. The user selected the 2023-11-28 K5 anchor; this does not make the evidence a production coverage guarantee. The policy's effective cutoff is 2026-12-02 00:00 UTC for the 2026-12-01 estimate. The selected policy has been configured in cron; future match coverage remains to be observed.
 
-### RE-016 — PR: Persist state identity in Gold and PostgreSQL — implemented; first eligible run pending
+### RE-016 — PR: Persist state identity in Gold and PostgreSQL — implemented and verified in production
 
 **Depends on:** RE-013 and RE-014. Add a versioned `state_identity` object to the single Gold summary and PostgreSQL JSONB payload. Preserve local state arrays and expose, per local state, stable ID, English label, status, distance/reason, reference and effective policy provenance; expose selected stable ID/label separately. Provide an unambiguous mapping for inference, transition and forecast arrays.
 
@@ -173,7 +173,7 @@ The prepared candidate pins the technically reviewed 2023-11-28 references. The 
 - [x] Legacy summaries remain readable without the new field; inference hashes and existing local indices, observation arrays, and matrix meanings do not change. No state record rows or extra PostgreSQL tables are created.
 - [x] PostgreSQL and Gold expose equivalent identity data and the pair remains atomic; preserve the existing date key, generated local integer IDs, database privileges and retry behavior.
 
-Identity persistence and strict verified-reference handling are implemented. The configured policy supplies reviewed labels prospectively; the first eligible production pair remains pending.
+Identity persistence and strict verified-reference handling are implemented. The configured policy supplied the reviewed labels for the first eligible production pair.
 
 ### RE-017 — PR: Orchestration, retry and identity-aware scheduling — implemented and configured
 
@@ -185,9 +185,9 @@ Identity persistence and strict verified-reference handling are implemented. The
 - [x] Test K4/K5 in both execution orders, interrupted Gold-only retry, database outage and paired rollback, concurrent execution, and out-of-order backfill. Future inputs and future policies cannot change an earlier cutoff's selected policy or mapping.
 - [x] DEBUG logs capture policy selection, match outcomes and errors without credentials; no images, OOS evaluation or extra state records are created by weekly jobs.
 
-Policy-aware skip, retry, pairing and receipt recovery are implemented. Both scheduled jobs inherit the configured `REGIME_IDENTITY_POLICY_PATH`. The scheduled December 1 jobs will still process November 24. December 8 is the first regular scheduled pair for the December 1 estimate.
+Policy-aware skip, retry, pairing and receipt recovery are implemented. Both scheduled jobs inherit the configured `REGIME_IDENTITY_POLICY_PATH`. The December 1 jobs verified the November 24 estimate. The December 8 jobs published the first eligible pair for the December 1 estimate.
 
-### RE-018 — PR: Reviewed rollout and operational documentation — configured; first eligible run pending
+### RE-018 — PR: Reviewed rollout and operational documentation — deployed and verified in production
 
 **Depends on:** RE-015 through RE-017. Document the selected reference epochs, reviewed English labels, thresholds, coverage evidence, known limitations, and response to drift. Deploy prospectively only after replay and integration acceptance; maintain README as a sidecar reflecting deployed behavior.
 
@@ -198,9 +198,9 @@ Policy-aware skip, retry, pairing and receipt recovery are implemented. Both sch
 - [x] Document prospective labeling, separately authorized retrospective enrichment, retrospective source vintages, schema and recovery. The separately authorized retrospective enrichment adds a clearly marked PostgreSQL payload overlay without changing Gold base summaries or claiming that later reference labels were historically available.
 - [x] Configure both production cron environments with `REGIME_IDENTITY_POLICY_PATH=/home/dev_engine/regime-engine/data/regime_identity_policy_v1.json`.
 - [x] On 2026-11-29, verify that the latest closed Tuesday (2026-11-24) has no effective identity epoch and its active K4/K5 PostgreSQL pair matches checksum-verified Gold.
-- [ ] Verify the first eligible production K4/K5 pair, permissions and summary payloads after it runs; that production run has not occurred yet.
+- [x] Verify the first eligible production K4/K5 pair, permissions and summary payloads. The December 1 estimate was published on December 8. The active PostgreSQL summaries match verified Gold and the policy pins, and the writer has schema `USAGE` and table `SELECT`, `INSERT` and `UPDATE` without `DELETE` on either table.
 
-On 2026-11-29, the separately authorized retrospective backfill added `retrospective_state_identity` to all 882 existing rows in each table. Direct PostgreSQL verification found a label for each of 3,528 K4 states and 4,410 K5 states; the latest selected label is `Unknown` for 144 K4 and 132 K5 estimates. This hindsight overlay is distinct from the prospective `state_identity` whose first eligible scheduled production pair remains outstanding. PR #20 was rebased into `main`; 963 tests passed with 91.32% coverage, and a full restored-copy apply and rollback succeeded. A private pre-change archive and recovery receipt are retained outside the repository.
+On 2026-11-29, the separately authorized retrospective backfill added `retrospective_state_identity` to all 882 existing rows in each table. Direct PostgreSQL verification found a label for each of 3,528 K4 states and 4,410 K5 states; the latest selected label is `Unknown` for 144 K4 and 132 K5 estimates. This hindsight overlay is distinct from the prospective `state_identity` used by the scheduled production pair. PR #20 was rebased into `main`; 963 tests passed with 91.32% coverage, and a full restored-copy apply and rollback succeeded. A private pre-change archive and recovery receipt are retained outside the repository.
 
 ## 7. Acceptance
 

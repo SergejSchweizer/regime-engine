@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import replace
 from datetime import date
 from types import SimpleNamespace
 
@@ -62,12 +63,117 @@ def fake_fit_result(k: int) -> SimpleNamespace:
     )
 
 
+def test_source_mode_change_refreshes_paired_snapshot_without_replacing_legacy_gold_inputs(
+    tmp_path, monkeypatch
+) -> None:
+    cutoff = date(2026, 11, 24)
+    legacy = source_snapshot()
+    raw = replace(legacy, source_relation="macro_loader.raw_features")
+    source_hash = pipeline._source_sha256(legacy)
+    legacy_id = pipeline._snapshot_run_id(source_hash, cutoff, legacy.source_relation)
+    legacy_metadata = medallion.write_bronze_snapshot(
+        tmp_path, legacy_id, cutoff, legacy, source_hash
+    )
+    legacy_before = legacy_metadata.read_bytes()
+    settings = SimpleNamespace(
+        medallion_dir=tmp_path,
+        source=object(),
+        source_schema="macro_loader",
+        source_relation="raw_features",
+    )
+    pipeline._write_active_snapshot(
+        pipeline._active_snapshot_path(settings),
+        {
+            "snapshot_run_id": legacy_id,
+            "as_of_date": cutoff.isoformat(),
+            "source_sha256": source_hash,
+            "completed_ks": [4],
+        },
+    )
+    monkeypatch.setattr(pipeline, "fetch_source_snapshot", lambda *args: raw)
+    args = (settings, cutoff, cutoff, ("a",), False, logging.getLogger("test"))
+    _, refreshed, raw_id, refreshed_hash = pipeline._load_or_create_backfill_snapshot(*args)
+    assert refreshed.source_relation == raw.source_relation
+    assert refreshed_hash == source_hash and raw_id != legacy_id
+    assert legacy_metadata.read_bytes() == legacy_before
+    monkeypatch.setattr(
+        pipeline, "fetch_source_snapshot", lambda *args: pytest.fail("must reuse raw snapshot")
+    )
+    _, restored, restored_id, _ = pipeline._load_or_create_backfill_snapshot(*args)
+    assert restored_id == raw_id and restored.source_relation == raw.source_relation
+
+
+def test_pre_upgrade_custom_snapshot_is_recovered_only_for_its_verified_origin(
+    tmp_path, monkeypatch
+) -> None:
+    cutoff = date(2026, 11, 24)
+    legacy = source_snapshot(count=10)
+    custom = replace(legacy, source_relation="macro_loader.custom_features")
+    source_hash = pipeline._source_sha256(legacy)
+    custom_id = pipeline._snapshot_run_id(source_hash, cutoff, custom.source_relation)
+    # The pre-upgrade writer used the standard label and partition path for custom data.
+    metadata = medallion.write_bronze_snapshot(tmp_path, custom_id, cutoff, legacy, source_hash)
+    files_before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    settings = SimpleNamespace(
+        medallion_dir=tmp_path,
+        source=object(),
+        source_schema="macro_loader",
+        source_relation="custom_features",
+    )
+    pointer = pipeline._active_snapshot_path(settings)
+    pipeline._write_active_snapshot(
+        pointer,
+        {
+            "snapshot_run_id": custom_id,
+            "as_of_date": cutoff.isoformat(),
+            "source_sha256": source_hash,
+            "completed_ks": [4],
+        },
+    )
+    args = (settings, cutoff, cutoff, ("a",), False, logging.getLogger("test"))
+    monkeypatch.setattr(
+        pipeline, "fetch_source_snapshot", lambda *args: pytest.fail("unexpected fetch")
+    )
+    _, recovered, recovered_id, _ = pipeline._load_or_create_backfill_snapshot(*args)
+    assert recovered_id == custom_id and recovered.source_relation == custom.source_relation
+
+    pointer.unlink()
+    monkeypatch.setattr(pipeline, "fetch_source_snapshot", lambda *args: custom)
+    _, reused, reused_id, _ = pipeline._load_or_create_backfill_snapshot(*args)
+    assert reused_id == custom_id and reused.source_relation == custom.source_relation
+    assert {
+        path: path.read_bytes()
+        for path in tmp_path.rglob("*")
+        if path.is_file() and path != pointer
+    } == files_before
+
+    settings.source_relation = "macro_features"
+    fetches = []
+    monkeypatch.setattr(
+        pipeline, "fetch_source_snapshot", lambda *args: fetches.append(args) or legacy
+    )
+    _, refreshed, refreshed_id, _ = pipeline._load_or_create_backfill_snapshot(*args)
+    assert len(fetches) == 1
+    assert refreshed_id == pipeline._snapshot_run_id(source_hash, cutoff, legacy.source_relation)
+    assert refreshed.source_relation == legacy.source_relation
+    assert all(path.read_bytes() == contents for path, contents in files_before.items())
+
+    manifest_path = metadata.with_name("manifest.parquet")
+    artifact = tmp_path / pd.read_parquet(manifest_path).iloc[0]["path"]
+    artifact.write_bytes(b"corrupt")
+    monkeypatch.setattr(
+        medallion, "_atomic_parquet", lambda *args: pytest.fail("must verify before writing")
+    )
+    with pytest.raises(RuntimeError, match="checksum mismatch"):
+        medallion.write_bronze_snapshot(tmp_path, custom_id, cutoff, custom, source_hash)
+
+
 def test_active_bronze_snapshot_is_reused_and_verified(tmp_path, monkeypatch) -> None:
     from regime_engine.medallion import write_bronze_snapshot
 
     source = source_snapshot()
     source_hash = pipeline._source_sha256(source)
-    snapshot_id = "snapshot-id"
+    snapshot_id = pipeline._snapshot_run_id(source_hash, date(2026, 11, 24), source.source_relation)
     write_bronze_snapshot(tmp_path, snapshot_id, date(2026, 11, 24), source, source_hash)
     settings = SimpleNamespace(
         medallion_dir=tmp_path,
@@ -110,7 +216,8 @@ def test_active_bronze_snapshot_rejects_pointer_hash_mismatch(tmp_path) -> None:
 
     source = source_snapshot()
     source_hash = pipeline._source_sha256(source)
-    write_bronze_snapshot(tmp_path, "snapshot-id", date(2026, 11, 24), source, source_hash)
+    snapshot_id = pipeline._snapshot_run_id(source_hash, date(2026, 11, 24), source.source_relation)
+    write_bronze_snapshot(tmp_path, snapshot_id, date(2026, 11, 24), source, source_hash)
     settings = SimpleNamespace(
         medallion_dir=tmp_path,
         source=object(),
@@ -120,7 +227,7 @@ def test_active_bronze_snapshot_rejects_pointer_hash_mismatch(tmp_path) -> None:
     pipeline._write_active_snapshot(
         pipeline._active_snapshot_path(settings),
         {
-            "snapshot_run_id": "snapshot-id",
+            "snapshot_run_id": snapshot_id,
             "as_of_date": "2026-11-24",
             "source_sha256": "wrong-hash",
         },
@@ -167,8 +274,9 @@ def test_active_snapshot_is_cleared_only_after_both_k_jobs_finish(tmp_path, job_
             assert not pointer.exists()
 
 
+@pytest.mark.parametrize("current_relation", ["macro_features", "raw_features"])
 def test_stale_active_snapshot_refreshes_instead_of_skipping_requested_tail(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, current_relation
 ) -> None:
     from regime_engine.medallion import write_bronze_snapshot
 
@@ -176,7 +284,7 @@ def test_stale_active_snapshot_refreshes_instead_of_skipping_requested_tail(
         medallion_dir=tmp_path,
         source=object(),
         source_schema="macro_loader",
-        source_relation="macro_features",
+        source_relation=current_relation,
     )
     stale_date = date(2026, 11, 17)
     current_date = date(2026, 11, 24)
@@ -193,9 +301,17 @@ def test_stale_active_snapshot_refreshes_instead_of_skipping_requested_tail(
             "start_date": "2010-01-05",
             "completed_ks": [4],
             "source_sha256": old_hash,
+            "computation_generation": "pending-generation",
+            "generation_status": "completed",
+            "generation_owner": "4",
+            "generation_start_date": "2010-01-05",
+            "generation_end_date": stale_date.isoformat(),
         },
     )
-    current_source = source_snapshot(as_of=current_date)
+    old_pointer_contents = pointer.read_bytes()
+    current_source = replace(
+        source_snapshot(as_of=current_date), source_relation=f"macro_loader.{current_relation}"
+    )
     requested_cutoffs = []
 
     def fetch(_settings, _schema, _relation, _features, cutoff):
@@ -220,6 +336,9 @@ def test_stale_active_snapshot_refreshes_instead_of_skipping_requested_tail(
     active = json.loads(pointer.read_text(encoding="utf-8"))
     assert active["as_of_date"] == current_date.isoformat()
     assert active["completed_ks"] == []
+    historical = pipeline._active_snapshot_path(settings, stale_date)
+    assert historical != pointer
+    assert historical.read_bytes() == old_pointer_contents
 
 
 def test_one_model_stages_gold_and_reports_partner_pending(tmp_path, monkeypatch) -> None:
@@ -865,15 +984,18 @@ def test_backfill_planning_failures_are_returned_and_next_run_can_advance(
     )
     initial_source = source_snapshot(count=10)
     initial_source_sha = pipeline._source_sha256(initial_source)
+    initial_id = pipeline._snapshot_run_id(
+        initial_source_sha, date(2026, 11, 24), initial_source.source_relation
+    )
     write_bronze_snapshot(
-        tmp_path, "bronze-id", date(2026, 11, 24), initial_source, initial_source_sha
+        tmp_path, initial_id, date(2026, 11, 24), initial_source, initial_source_sha
     )
     original_load_snapshot = pipeline._load_or_create_backfill_snapshot
     monkeypatch.setattr(pipeline, "load_feature_policy", lambda _path: feature_policy())
     monkeypatch.setattr(
         pipeline,
         "_load_or_create_backfill_snapshot",
-        lambda *args: (date(2026, 11, 24), initial_source, "bronze-id", initial_source_sha),
+        lambda *args: (date(2026, 11, 24), initial_source, initial_id, initial_source_sha),
     )
     monkeypatch.setattr(pipeline, "_code_sha256", lambda: "code")
     monkeypatch.setattr(pipeline, "_runtime_versions", lambda: {"python": "3.15"})
@@ -887,7 +1009,7 @@ def test_backfill_planning_failures_are_returned_and_next_run_can_advance(
     pipeline._write_active_snapshot(
         pointer,
         {
-            "snapshot_run_id": "bronze-id",
+            "snapshot_run_id": initial_id,
             "as_of_date": "2026-11-24",
             "source_sha256": initial_source_sha,
         },
@@ -953,6 +1075,100 @@ def test_last_only_skips_verified_date_pair_before_loading_source_or_policy(
     assert result["computation_generation"] is None
 
 
+def test_last_only_stages_a_fresh_pair_when_equal_content_changes_source(
+    tmp_path, monkeypatch
+) -> None:
+    cutoff = date(2026, 11, 24)
+    legacy = source_snapshot(as_of=cutoff)
+    raw = replace(legacy, source_relation="macro_loader.raw_features")
+    settings = SimpleNamespace(
+        medallion_dir=tmp_path,
+        policy_path=tmp_path / "policy.json",
+        source=object(),
+        source_schema="macro_loader",
+        source_relation="macro_features",
+        destination=object(),
+        destination_schema="regime_engine",
+        max_source_age_days=7,
+    )
+    monkeypatch.setattr(pipeline, "load_feature_policy", lambda _path: feature_policy())
+    monkeypatch.setattr(pipeline, "_code_sha256", lambda: "code")
+    monkeypatch.setattr(pipeline, "model_configuration", lambda: {"seeds": [23]})
+    monkeypatch.setattr("regime_engine.publisher.has_verified_published_pair", lambda *args: False)
+    monkeypatch.setattr(
+        pipeline,
+        "fetch_source_snapshot",
+        lambda _db, _schema, relation, *_args: raw if relation == "raw_features" else legacy,
+    )
+    fitted = []
+
+    def fit(k, values, available, *, cpus):
+        fitted.append(k)
+        result = fake_fit_result(k)
+        n_features = values.shape[1]
+        result.values = values
+        result.available_at = available
+        result.predictive_log_likelihood = np.full(len(values), -1.0)
+        result.model = SimpleNamespace(
+            startprob_=np.full(k, 1 / k),
+            transmat_=np.full((k, k), 1 / k),
+            means_=np.zeros((k, n_features)),
+            covars_=np.repeat(np.eye(n_features)[None, :, :], k, axis=0),
+        )
+        result.scaler = SimpleNamespace(mean_=np.zeros(n_features), scale_=np.ones(n_features))
+        result.native_means = result.model.means_
+        result.native_covariances = result.model.covars_
+        result.expected_state_share_pct = [100 / k] * k
+        result.selected_state_share_pct = [100.0] + [0.0] * (k - 1)
+        result.forecasts = pd.DataFrame({"horizon": [1]})
+        return result
+
+    monkeypatch.setattr(pipeline, "fit_model", fit)
+    publications = []
+    monkeypatch.setattr(
+        pipeline,
+        "publish_models",
+        lambda _db, _schema, _cutoff, models, **_kwargs: publications.append(models),
+    )
+
+    def run(k):
+        result = pipeline.run_tuesday_backfill(
+            settings, cutoff, cutoff, 1, selected_k=k, last_only=True
+        )
+        assert result["failures"] == []
+        return result
+
+    legacy_k4 = run(4)
+    assert legacy_k4["pending_partner_cutoffs"] == 1
+    catalog = tmp_path / "gold" / "_metadata" / "regime_engine"
+    (legacy_run_path,) = catalog.glob("run_id=*/run.json")
+    legacy_run_contents = legacy_run_path.read_bytes()
+    legacy_run = json.loads(legacy_run_contents)
+
+    settings.source_relation = "raw_features"
+    raw_k5 = run(5)
+    assert raw_k5["bronze_source_sha256"] == legacy_k4["bronze_source_sha256"]
+    assert raw_k5["bronze_snapshot_run_id"] != legacy_k4["bronze_snapshot_run_id"]
+    assert raw_k5["pending_partner_cutoffs"] == 1
+    assert raw_k5["cache_hits"] == 0
+    assert publications == []
+    assert legacy_run_path.read_bytes() == legacy_run_contents
+
+    raw_k4 = run(4)
+    assert raw_k4["newly_published_cutoffs"] == 1
+    assert raw_k4["cache_hits"] == 1
+    assert fitted == [4, 5, 4]
+    (pair,) = publications
+    assert set(pair) == {4, 5}
+    for k, (summary, _) in pair.items():
+        assert summary["source_relation"] == raw.source_relation
+        assert summary["bronze_snapshot_run_id"] == raw_k5["bronze_snapshot_run_id"]
+        assert summary["estimate_id"] != legacy_run["estimate_ids"][str(k)]
+    assert legacy_run_path.read_bytes() == legacy_run_contents
+    assert len(list(catalog.glob("run_id=*/run.json"))) == 2
+    assert not pipeline._active_snapshot_path(settings).exists()
+
+
 def test_full_recompute_generation_changes_gold_estimate_ids_but_default_identity_is_stable() -> (
     None
 ):
@@ -969,7 +1185,9 @@ def test_full_recompute_generation_changes_gold_estimate_ids_but_default_identit
     legacy = pipeline._estimate_ids_for_date(*common)
     full_a = pipeline._estimate_ids_for_date(*common, computation_generation="generation-a")
     full_b = pipeline._estimate_ids_for_date(*common, computation_generation="generation-b")
-    assert legacy == pipeline._estimate_ids_for_date(*common)
+    assert legacy == pipeline._estimate_ids_for_date(
+        *common, source_relation="macro_loader.macro_features"
+    )
     assert full_a != full_b
     assert full_a[4] != legacy[4] and full_a[5] != legacy[5]
 

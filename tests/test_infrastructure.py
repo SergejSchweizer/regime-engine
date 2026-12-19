@@ -56,7 +56,7 @@ def test_settings_defaults_and_environment_paths(monkeypatch, tmp_path):
     assert defaults.destination.database == "regime_engine"
     assert defaults.destination.user == "regime_writer"
     assert defaults.source_schema == "macro_loader"
-    assert defaults.source_relation == "macro_features"
+    assert defaults.source_relation == "raw_features"
     assert defaults.destination_schema == "regime_engine"
     assert defaults.policy_path == config.REPO_ROOT / "data/engine_eval_feature_policy_v1.json"
     assert defaults.medallion_dir == config.REPO_ROOT / "lake"

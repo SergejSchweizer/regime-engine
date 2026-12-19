@@ -9,9 +9,11 @@ import pandas as pd
 import psycopg
 from psycopg import sql
 
-from .config import DatabaseSettings, read_password
+from .config import RAW_FEATURE_SOURCE, DatabaseSettings, read_password
+from .raw_features import fetch_raw_feature_rows
 
 _IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]*$")
+LEGACY_FEATURE_SOURCE = "macro_loader.macro_features"
 
 
 def _safe_identifier(value: str) -> sql.Identifier:
@@ -26,6 +28,7 @@ class SourceSnapshot:
     cutoff_exclusive: datetime
     fetched_rows: int
     latest_available_at: datetime
+    source_relation: str = LEGACY_FEATURE_SOURCE
 
 
 def snapshot_as_of(source: SourceSnapshot, cutoff: datetime) -> SourceSnapshot:
@@ -56,6 +59,7 @@ def snapshot_as_of(source: SourceSnapshot, cutoff: datetime) -> SourceSnapshot:
         cutoff_exclusive=cutoff,
         fetched_rows=len(eligible),
         latest_available_at=resolved["available_at_utc"].max().to_pydatetime(),
+        source_relation=source.source_relation,
     )
 
 
@@ -68,6 +72,8 @@ def fetch_source_snapshot(
 ) -> SourceSnapshot:
     if cutoff.tzinfo is None:
         raise ValueError("Source cutoff must be timezone-aware")
+    schema_identifier = _safe_identifier(schema)
+    relation_identifier = _safe_identifier(relation)
     query = sql.SQL(
         """
         SELECT timestamp_m1, available_at_utc, feature_name, value
@@ -77,7 +83,7 @@ def fetch_source_snapshot(
           AND timestamp_m1 < %s
         ORDER BY timestamp_m1, feature_name, available_at_utc DESC
         """
-    ).format(_safe_identifier(schema), _safe_identifier(relation))
+    ).format(schema_identifier, relation_identifier)
     password = read_password(settings.password_file)
     conninfo = {
         "host": settings.host,
@@ -93,7 +99,10 @@ def fetch_source_snapshot(
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         conn.execute("SET LOCAL lock_timeout = '2min'")
         conn.execute("SET LOCAL statement_timeout = '30min'")
-        rows = conn.execute(query, (list(feature_names), cutoff, cutoff)).fetchall()
+        if relation == RAW_FEATURE_SOURCE:
+            rows = fetch_raw_feature_rows(conn, schema, feature_names, cutoff)
+        else:
+            rows = conn.execute(query, (list(feature_names), cutoff, cutoff)).fetchall()
         conn.commit()
     frame = pd.DataFrame.from_records(
         rows,
@@ -113,6 +122,7 @@ def fetch_source_snapshot(
         cutoff_exclusive=cutoff,
         fetched_rows=len(frame),
         latest_available_at=latest,
+        source_relation=f"{schema}.{relation}",
     )
     return raw
 

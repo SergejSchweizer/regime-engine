@@ -80,7 +80,11 @@ def workflow(tmp_path, monkeypatch):
         columns=["timestamp_m1", "available_at_utc", "feature_name", "value"],
     )
     full = SourceSnapshot(
-        frame, exclusive_cutoff(NEXT), len(frame), frame["available_at_utc"].max().to_pydatetime()
+        frame,
+        exclusive_cutoff(NEXT),
+        len(frame),
+        frame["available_at_utc"].max().to_pydatetime(),
+        source_relation=f"{settings.source_schema}.{settings.source_relation}",
     )
     fits = []
     fetches = []
