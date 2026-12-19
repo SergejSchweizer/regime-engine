@@ -1031,6 +1031,9 @@ def write_bronze_snapshot(
             raise RuntimeError("Existing Bronze source snapshot failed its origin identity check")
         return metadata_path
 
+    if deterministic and _source_sha256(source_snapshot) != source_sha256:
+        raise RuntimeError("Bronze source snapshot failed its content identity check")
+
     root.mkdir(parents=True, exist_ok=True)
     source_key = f"all_{source_sha256[:12]}_{as_of_date:%Y%m%d}"
     # Pre-upgrade partitions could share a path across different source relations.
@@ -1079,7 +1082,10 @@ def write_bronze_snapshot(
                 "max_available_at_utc": output["available_at_utc"].max().isoformat(),
             }
         )
-    _update_manifest(root, "bronze", snapshot_run_id, bronze_records)
+    # Metadata commits the snapshot. An earlier interrupted write may have left
+    # a manifest with a different partition layout under the same snapshot ID.
+    manifest = pd.DataFrame.from_records(bronze_records).sort_values("path")
+    _replace_manifest(metadata_path.with_name("manifest.parquet"), manifest)
     metadata = {
         "snapshot_run_id": snapshot_run_id,
         "as_of_date": as_of_date.isoformat(),
@@ -1104,14 +1110,7 @@ def load_bronze_snapshot(
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     if metadata.get("snapshot_run_id") != snapshot_run_id:
         raise RuntimeError("Bronze source snapshot identity mismatch")
-    manifest_path = (
-        root
-        / "bronze"
-        / "_metadata"
-        / "regime_engine"
-        / f"run_id={snapshot_run_id}"
-        / "manifest.parquet"
-    )
+    manifest_path = metadata_path.with_name("manifest.parquet")
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Bronze source snapshot manifest is missing: {manifest_path}")
     manifest = pd.read_parquet(manifest_path)
