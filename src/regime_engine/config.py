@@ -8,6 +8,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+RAW_FEATURE_SOURCE = "raw_features"
 load_dotenv(REPO_ROOT / ".env", override=False)
 
 
@@ -83,7 +84,7 @@ def get_settings() -> Settings:
             ),
         ),
         source_schema=os.environ.get("MACRO_DB_SCHEMA", "macro_loader"),
-        source_relation=os.environ.get("MACRO_DB_RELATION", "macro_features"),
+        source_relation=os.environ.get("MACRO_DB_RELATION", RAW_FEATURE_SOURCE),
         destination_schema=os.environ.get("REGIME_DB_SCHEMA", "regime_engine"),
         policy_path=REPO_ROOT / "data" / "engine_eval_feature_policy_v1.json",
         medallion_dir=_env_path("XDL_MEDALLION_ROOT", str(REPO_ROOT / "lake")),

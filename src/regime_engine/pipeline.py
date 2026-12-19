@@ -12,7 +12,7 @@ import time
 import uuid
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -31,7 +31,10 @@ from .locking import compute_lock
 from .medallion import (
     StateIdentityContext,
     _archive_gold_file,
+    _bronze_snapshot_origin,
     _replace_manifest,
+    _snapshot_run_id,
+    _source_sha256,
     _verify_legacy_run_catalog,
     clear_uncommitted_estimate,
     content_sha256,
@@ -55,6 +58,7 @@ from .publisher import (
     publish_models,
 )
 from .source import (
+    LEGACY_FEATURE_SOURCE,
     SourceSnapshot,
     fetch_source_snapshot,
     pivot_complete_features,
@@ -373,45 +377,6 @@ def _runtime_versions() -> dict[str, str]:
     return versions
 
 
-def _source_sha256(snapshot: SourceSnapshot) -> str:
-    frame = snapshot.long[["timestamp_m1", "available_at_utc", "feature_name", "value"]].copy()
-    frame = frame.sort_values(
-        ["timestamp_m1", "feature_name", "available_at_utc"], kind="stable"
-    ).reset_index(drop=True)
-    frame["timestamp_m1"] = (
-        pd.to_datetime(frame["timestamp_m1"], utc=True)
-        .astype("datetime64[ns, UTC]")
-        .astype("int64")
-    )
-    frame["available_at_utc"] = (
-        pd.to_datetime(frame["available_at_utc"], utc=True)
-        .astype("datetime64[ns, UTC]")
-        .astype("int64")
-    )
-    frame["feature_name"] = frame["feature_name"].astype("string")
-    frame["value"] = pd.to_numeric(frame["value"], errors="coerce").astype("float64")
-    row_hashes = pd.util.hash_pandas_object(frame, index=False, categorize=True).to_numpy(
-        dtype="<u8", copy=False
-    )
-    digest = hashlib.sha256()
-    digest.update(canonical_json({"columns": list(frame.columns), "rows": len(frame)}))
-    digest.update(row_hashes.tobytes())
-    return digest.hexdigest()
-
-
-def _snapshot_run_id(source_sha256: str, as_of_date: date, source_relation: str) -> str:
-    return hashlib.sha256(
-        canonical_json(
-            {
-                "as_of_date": as_of_date.isoformat(),
-                "source_relation": source_relation,
-                "source_sha256": source_sha256,
-                "source_vintage_mode": "retrospective_current_snapshot",
-            }
-        )
-    ).hexdigest()
-
-
 def _active_snapshot_path(settings: Settings, end_date: date | None = None) -> Path:
     primary = (
         settings.medallion_dir
@@ -543,6 +508,7 @@ def _load_or_create_backfill_snapshot(
 ) -> tuple[date, SourceSnapshot, str | None, str]:
     """Share one checksum-verified source vintage across the scheduled K4/K5 pair."""
     pointer_path = _active_snapshot_path(settings, requested_end_date)
+    source_relation = f"{settings.source_schema}.{settings.source_relation}"
     stale_pointer = None
     if pointer_path.is_file():
         pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
@@ -561,13 +527,16 @@ def _load_or_create_backfill_snapshot(
             raise RuntimeError(
                 "Active Bronze source snapshot is newer than the requested backfill end date"
             )
-        if snapshot_date == requested_end_date:
-            if "start_date" not in pointer:
-                pointer["start_date"] = requested_start_date.isoformat()
-                if not dry_run:
-                    _write_active_snapshot(pointer_path, pointer)
-            return snapshot_date, snapshot, snapshot_run_id, source_sha256
-        else:
+        origin = _bronze_snapshot_origin(
+            snapshot_run_id, snapshot_date, source_sha256, snapshot.source_relation, source_relation
+        )
+        if origin != source_relation:
+            logger.info(
+                "active_source_snapshot_origin_changed previous=%s current=%s",
+                origin,
+                source_relation,
+            )
+        if snapshot_date < requested_end_date:
             stale_pointer = pointer
             logger.warning(
                 "active_source_snapshot_is_stale snapshot_as_of_date=%s requested_end_date=%s; "
@@ -575,6 +544,14 @@ def _load_or_create_backfill_snapshot(
                 snapshot_date,
                 requested_end_date,
             )
+        elif origin == source_relation:
+            if "start_date" not in pointer:
+                pointer["start_date"] = requested_start_date.isoformat()
+                if not dry_run:
+                    _write_active_snapshot(pointer_path, pointer)
+            if snapshot.source_relation != origin:
+                snapshot = replace(snapshot, source_relation=origin)
+            return snapshot_date, snapshot, snapshot_run_id, source_sha256
 
     cutoff = exclusive_cutoff(requested_end_date)
     source = fetch_source_snapshot(
@@ -585,9 +562,7 @@ def _load_or_create_backfill_snapshot(
         cutoff,
     )
     source_sha256 = _source_sha256(source)
-    snapshot_run_id = _snapshot_run_id(
-        source_sha256, requested_end_date, f"{settings.source_schema}.{settings.source_relation}"
-    )
+    snapshot_run_id = _snapshot_run_id(source_sha256, requested_end_date, source_relation)
     if not dry_run:
         write_bronze_snapshot(
             settings.medallion_dir,
@@ -624,6 +599,7 @@ def _estimate_id(
     runtime_versions: dict[str, str],
     computation_generation: str | None = None,
     identity_digests: list[str | None] | None = None,
+    source_relation: str = LEGACY_FEATURE_SOURCE,
 ) -> str:
     identity = {
         "k": k,
@@ -639,6 +615,8 @@ def _estimate_id(
         identity["computation_generation"] = computation_generation
     if identity_digests is not None:
         identity[IDENTITY_PAIR_KEY] = identity_digests
+    if source_relation != LEGACY_FEATURE_SOURCE:
+        identity["source_relation"] = source_relation
     return hashlib.sha256(canonical_json(identity)).hexdigest()
 
 
@@ -652,6 +630,7 @@ def _estimate_ids_for_date(
     runtime_versions: dict[str, str],
     computation_generation: str | None = None,
     identity_digests: list[str | None] | None = None,
+    source_relation: str = LEGACY_FEATURE_SOURCE,
 ) -> dict[int, str]:
     return {
         k: _estimate_id(
@@ -665,6 +644,7 @@ def _estimate_ids_for_date(
             runtime_versions,
             computation_generation,
             identity_digests,
+            source_relation,
         )
         for k in selected_ks
     }
@@ -690,6 +670,7 @@ def _feature_source_snapshots(
             cutoff_exclusive=snapshot.cutoff_exclusive,
             fetched_rows=len(selected),
             latest_available_at=latest,
+            source_relation=snapshot.source_relation,
         )
     return result
 
@@ -755,6 +736,8 @@ def _run_one_date(
     }
     if identity_digests is not None:
         run_identity[IDENTITY_PAIR_KEY] = identity_digests
+    if snapshot.source_relation != LEGACY_FEATURE_SOURCE:
+        run_identity["source_relation"] = snapshot.source_relation
     run_id = hashlib.sha256(canonical_json(run_identity)).hexdigest()
     lineage = {
         "source_vintage_mode": "retrospective_current_snapshot",
@@ -793,7 +776,10 @@ def _run_one_date(
         runtime_versions,
         computation_generation,
         identity_digests,
+        snapshot.source_relation,
     )
+    if snapshot.source_relation != LEGACY_FEATURE_SOURCE:
+        lineage["source_relation"] = snapshot.source_relation
     lineage.update(
         {
             "bronze_snapshot_run_id": bronze_snapshot_run_id,
@@ -854,6 +840,8 @@ def _run_one_date(
             "computation_generation": computation_generation,
             IDENTITY_PAIR_KEY: identity_digests,
         }
+        if snapshot.source_relation != LEGACY_FEATURE_SOURCE:
+            identity["source_relation"] = snapshot.source_relation
         loaded = load_existing_estimate(
             settings.medallion_dir,
             estimate_ids[k],

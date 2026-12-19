@@ -4,19 +4,29 @@ This repository computes weekly Tuesday Gaussian HMM estimates for K4 and K5 usi
 
 ## Historical source semantics
 
-The source is [`macro_loader.macro_features`](https://github.com/SergejSchweizer/macro-loader), which exposes one current value for each observation and feature. Its `available_at_utc` is generated from the next weekday, rather than preserved from each historical provider release. Historical revisions and their actual release timestamps are unavailable in this source. Therefore, estimates before the current snapshot are **retrospective**, not historically vintaged point-in-time estimates. Every Gold summary, run record, and PostgreSQL summary includes `source_vintage_mode=retrospective_current_snapshot` and an explanatory note.
+The engine derives the fixed model features on demand from the [macro loader's PostgreSQL raw tables](https://github.com/SergejSchweizer/macro-loader). The tables retain one current value per observation, with `available_at_utc` generated from the next weekday. Historical revisions and actual provider release timestamps are unavailable. Every Gold summary, run record, and PostgreSQL summary records `source_vintage_mode=retrospective_current_snapshot` and an explanatory note.
 
 For each Tuesday, the job still applies the observation timestamp and generated availability cutoff, then fits on the full eligible expanding window. The cutoff prevents observations dated after that Tuesday from entering; it cannot reconstruct what revised values were known at that time.
 
 ## Source and destination
 
-- Read-only source: database `macro_loader`, relation `macro_loader.macro_features`, role `macro_reader`.
-- Source columns: `timestamp_m1`, `available_at_utc`, `feature_name`, and `value`.
+- Read-only source: database and schema `macro_loader`, role `macro_reader`. A single repeatable-read transaction reads `macro_raw_vstoxx`, `macro_raw_usd_broad`, `macro_raw_vix`, `macro_raw_move`, and `macro_raw_vix1y` as required by the requested features.
+- `MACRO_DB_RELATION=raw_features` selects the default source mode. To use an existing legacy projection, set `MACRO_DB_SCHEMA` and `MACRO_DB_RELATION` to its schema and relation names. That projection must provide `timestamp_m1`, `available_at_utc`, `feature_name`, and `value`.
 - Destination: one database `regime_engine`, schema `regime_engine`, tables `k4` and `k5`, role `regime_writer`.
 - Both PostgreSQL connections default to `10.10.1.3:5432` with TLS disabled.
 - Passwords are read from `~/.config/regime-engine/macro_reader_password` and `~/.config/regime-engine/regime_writer_password`. Keep each file mode `0600`; credentials are not stored in the repository, `.env`, or logs.
 
 The ordered features for each K are pinned in [data/engine_eval_feature_policy_v1.json](data/engine_eval_feature_policy_v1.json). Their hashes are checked before a run; `REGIME_FEATURE_POLICY` cannot override this repository-tracked policy.
+
+| Raw series | Derived features |
+|---|---|
+| VSTOXX `indexvalue` | Natural log of positive levels and difference from the previous observation |
+| Broad USD `indexvalue` | Natural log of positive levels and difference from 20 observations earlier |
+| VIX `close` | Geometric return over 20 consecutive log returns, expressed as a fraction |
+| MOVE `close` | Natural log of the ratio to the level five observations earlier |
+| VIX1Y `close` | Sample standard deviation of five consecutive daily log returns |
+
+Lags count observations with a raw value in their own series. Rolling calculations require the full window. The engine filters both the observation time and availability before the exclusive cutoff and retains missing results for the complete-case selection. Bronze records the source used and saves the computed feature snapshot so sequential K4 and K5 passes use the same inputs.
 
 ## Python environment
 
@@ -70,7 +80,7 @@ The prepared RE018 policy is `data/regime_identity_policy_v1.json`, verified by 
 
 The mapping is stored in the optional `payload.state_identity.states` array in original local state order (`state_0` through `state_3` for K4 and `state_0` through `state_4` for K5). Inference, transition, and forecast arrays continue to use their original local indices. `latest_selected_local_state_id`, `latest_selected_stable_id`, and `latest_selected_label` identify the latest filtered-probability winner. An ambiguous, unmatched, or not-yet-effective identity has null stable ID and label. Matching status and distance describe identity evidence; `latest_filtered_probability` is the separate HMM probability and does not establish identity confidence. Legacy summaries without `state_identity` remain readable. Policy resolution uses the estimate cutoff, so later policies and reference estimates cannot label earlier cutoffs.
 
-The candidate's effective cutoff is **2026-12-02 00:00 UTC** for the **2026-12-01 estimate**. The existing Tuesday jobs on December 1 process the November 24 estimate; the first regular scheduled pair that can process December 1 is **December 8** at 17:00/17:01 Europe/Amsterdam. The candidate uses the technically reviewed 2023-11-28 references; the user selected the 2023-11-28 K5 reference. Retrospective replay gives K4 152/152 selected-state matches; K5 gives 42/47 (89.36%) in 2026 and 6/8 (75%) in the latest eight weeks, below the illustrative 90% review floor. These are retrospective current-snapshot results, not a guarantee of prospective coverage. The production cron environment is configured for this policy; the first eligible production pair has not yet run.
+The candidate's effective cutoff is **2026-12-02 00:00 UTC** for the **2026-12-01 estimate**. The candidate uses the technically reviewed 2023-11-28 references; the user selected the 2023-11-28 K5 reference. Retrospective replay gives K4 152/152 selected-state matches; K5 gives 42/47 (89.36%) in 2026 and 6/8 (75%) in the latest eight weeks, below the illustrative 90% review floor. These are retrospective current-snapshot results, not a guarantee of prospective coverage. The production cron environment uses this policy.
 
 Historical estimates keep their then-effective `state_identity` or lack of identity. An independently verified PostgreSQL overlay, `payload.retrospective_state_identity`, maps all local states against the reviewed reference, including estimates made before that reference was available. It records the reference and policy provenance and explicitly marks the mapping as retrospective; it is not evidence that the label was known at the estimate date. Each state has a concise English `label`; ambiguous and unmatched states use `Unknown` with a null stable ID. `latest_selected_label` gives the selected state's label. The overlay leaves the original Gold summary unchanged, and the publisher verifies or recomputes it when publishing an annotated pair.
 
@@ -174,7 +184,7 @@ REGIME_IDENTITY_POLICY_PATH=/home/dev_engine/regime-engine/data/regime_identity_
 
 Each job checks the latest fully closed Tuesday and skips only when the active K4/K5 date pair verifies against Gold; otherwise the complete pair is fitted/published transactionally.
 
-The identity policy environment entry is installed for both jobs. Cron still runs on December 1 for the November 24 estimate; December 8 is the first scheduled processing of the December 1 estimate. The first eligible production pair must be checked after it runs.
+Both jobs load the configured identity policy. The first eligible production pair, with the December 1, 2026 cutoff, was published on December 8 and verified against Gold and the effective policy. The selected labels were `Mid Vol High USD` for K4 and `High Vol` for K5.
 
 The development test suite enforces at least 85% statement coverage with `pytest-cov`.
 

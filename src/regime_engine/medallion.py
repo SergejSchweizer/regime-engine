@@ -24,7 +24,7 @@ from .dates import exclusive_cutoff
 from .identity_policy import IdentityEpoch
 from .model import ModelResult, model_configuration
 from .policy import canonical_json
-from .source import SourceSnapshot
+from .source import LEGACY_FEATURE_SOURCE, SourceSnapshot
 from .state_identity import map_state_identity
 from .state_persistence import summarize_state_persistence
 
@@ -931,6 +931,62 @@ def inference_history(frame: pd.DataFrame) -> dict[str, Any]:
     }
 
 
+def _source_sha256(snapshot: SourceSnapshot) -> str:
+    frame = snapshot.long[["timestamp_m1", "available_at_utc", "feature_name", "value"]].copy()
+    frame = frame.sort_values(
+        ["timestamp_m1", "feature_name", "available_at_utc"], kind="stable"
+    ).reset_index(drop=True)
+    frame["timestamp_m1"] = (
+        pd.to_datetime(frame["timestamp_m1"], utc=True)
+        .astype("datetime64[ns, UTC]")
+        .astype("int64")
+    )
+    frame["available_at_utc"] = (
+        pd.to_datetime(frame["available_at_utc"], utc=True)
+        .astype("datetime64[ns, UTC]")
+        .astype("int64")
+    )
+    frame["feature_name"] = frame["feature_name"].astype("string")
+    frame["value"] = pd.to_numeric(frame["value"], errors="coerce").astype("float64")
+    row_hashes = pd.util.hash_pandas_object(frame, index=False, categorize=True).to_numpy(
+        dtype="<u8", copy=False
+    )
+    digest = hashlib.sha256()
+    digest.update(canonical_json({"columns": list(frame.columns), "rows": len(frame)}))
+    digest.update(row_hashes.tobytes())
+    return digest.hexdigest()
+
+
+def _snapshot_run_id(source_sha256: str, as_of_date: date, source_relation: str) -> str:
+    return hashlib.sha256(
+        canonical_json(
+            {
+                "as_of_date": as_of_date.isoformat(),
+                "source_relation": source_relation,
+                "source_sha256": source_sha256,
+                "source_vintage_mode": "retrospective_current_snapshot",
+            }
+        )
+    ).hexdigest()
+
+
+def _bronze_snapshot_origin(
+    snapshot_run_id: str,
+    as_of_date: date,
+    source_sha256: str,
+    stored_relation: str,
+    configured_relation: str,
+) -> str | None:
+    if snapshot_run_id == _snapshot_run_id(source_sha256, as_of_date, stored_relation):
+        return stored_relation
+    if stored_relation != LEGACY_FEATURE_SOURCE:
+        raise RuntimeError("Bronze source snapshot failed its origin identity check")
+    # Older writers also used the standard label for custom projections.
+    if snapshot_run_id == _snapshot_run_id(source_sha256, as_of_date, configured_relation):
+        return configured_relation
+    return None
+
+
 def _bronze_metadata_path(root: Path, snapshot_run_id: str) -> Path:
     return (
         root
@@ -950,8 +1006,36 @@ def write_bronze_snapshot(
     source_sha256: str,
 ) -> Path:
     """Persist one immutable, monthly-partitioned Bronze source snapshot."""
+    metadata_path = _bronze_metadata_path(root, snapshot_run_id)
+    source_relation = source_snapshot.source_relation
+    deterministic = snapshot_run_id == _snapshot_run_id(source_sha256, as_of_date, source_relation)
+    if metadata_path.exists():
+        stored_date, stored, metadata = load_bronze_snapshot(root, snapshot_run_id)
+        stored_hash = _source_sha256(stored)
+        if (
+            stored_date != as_of_date
+            or metadata["source_sha256"] != source_sha256
+            or stored_hash != _source_sha256(source_snapshot)
+            or (deterministic and stored_hash != source_sha256)
+            or stored.cutoff_exclusive != source_snapshot.cutoff_exclusive
+            or stored.fetched_rows != source_snapshot.fetched_rows
+            or stored.latest_available_at != source_snapshot.latest_available_at
+        ):
+            raise RuntimeError("Existing Bronze source snapshot failed its identity check")
+        origin = stored.source_relation
+        if deterministic:
+            origin = _bronze_snapshot_origin(
+                snapshot_run_id, stored_date, stored_hash, origin, source_relation
+            )
+        if origin != source_relation:
+            raise RuntimeError("Existing Bronze source snapshot failed its origin identity check")
+        return metadata_path
+
     root.mkdir(parents=True, exist_ok=True)
     source_key = f"all_{source_sha256[:12]}_{as_of_date:%Y%m%d}"
+    # Pre-upgrade partitions could share a path across different source relations.
+    if deterministic or source_relation != LEGACY_FEATURE_SOURCE:
+        source_key = f"{source_key}_{snapshot_run_id[:12]}"
     bronze_records: list[dict[str, Any]] = []
     source_frame = source_snapshot.long.copy()
     source_frame["_year"] = source_frame["timestamp_m1"].dt.year
@@ -985,7 +1069,7 @@ def write_bronze_snapshot(
                 "month": month,
                 "source_sha256": source_sha256,
                 "available_at_cutoff_utc": source_snapshot.cutoff_exclusive.isoformat(),
-                "source_relation": "macro_loader.macro_features",
+                "source_relation": source_snapshot.source_relation,
                 "source_vintage_mode": "retrospective_current_snapshot",
                 "source_vintage_note": (
                     "Current macro_loader values are used; historical provider vintages "
@@ -1001,13 +1085,13 @@ def write_bronze_snapshot(
         "as_of_date": as_of_date.isoformat(),
         "cutoff_exclusive_utc": source_snapshot.cutoff_exclusive.isoformat(),
         "source_sha256": source_sha256,
-        "source_relation": "macro_loader.macro_features",
+        "source_relation": source_snapshot.source_relation,
         "source_rows": source_snapshot.fetched_rows,
         "latest_available_at_utc": source_snapshot.latest_available_at.isoformat(),
         "source_vintage_mode": "retrospective_current_snapshot",
     }
-    _atomic_bytes(_bronze_metadata_path(root, snapshot_run_id), canonical_json(metadata))
-    return _bronze_metadata_path(root, snapshot_run_id)
+    _atomic_bytes(metadata_path, canonical_json(metadata))
+    return metadata_path
 
 
 def load_bronze_snapshot(
@@ -1031,9 +1115,19 @@ def load_bronze_snapshot(
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Bronze source snapshot manifest is missing: {manifest_path}")
     manifest = pd.read_parquet(manifest_path)
-    if manifest.empty or set(manifest["source_sha256"].astype(str)) != {
-        str(metadata["source_sha256"])
-    }:
+    declarations = {
+        "run_id": snapshot_run_id,
+        "as_of_date": metadata["as_of_date"],
+        "source_sha256": metadata["source_sha256"],
+        "source_relation": metadata.get("source_relation", LEGACY_FEATURE_SOURCE),
+    }
+    if (
+        manifest.empty
+        or not manifest["path"].is_unique
+        or any(
+            set(manifest[key].astype(str)) != {str(value)} for key, value in declarations.items()
+        )
+    ):
         raise RuntimeError("Bronze source snapshot manifest does not match its metadata")
     parts: list[pd.DataFrame] = []
     for record in manifest.to_dict(orient="records"):
@@ -1056,6 +1150,7 @@ def load_bronze_snapshot(
         cutoff_exclusive=pd.Timestamp(metadata["cutoff_exclusive_utc"]).to_pydatetime(),
         fetched_rows=int(metadata["source_rows"]),
         latest_available_at=pd.Timestamp(metadata["latest_available_at_utc"]).to_pydatetime(),
+        source_relation=metadata.get("source_relation", LEGACY_FEATURE_SOURCE),
     )
     return date.fromisoformat(metadata["as_of_date"]), source, metadata
 
@@ -1135,6 +1230,8 @@ def write_medallion(
             else "unknown"
         )
         symbol = f"{model_id}_f{tuple_hash[:12]}_s{source_sha256[:12]}_t{training_origin}"
+        if source_snapshot.source_relation != LEGACY_FEATURE_SOURCE:
+            symbol += f"_r{content_sha256(source_snapshot.source_relation)[:12]}"
         feature_source = source_snapshot.long.loc[source_snapshot.long["feature_name"].isin(names)]
         if training_start_date is not None:
             feature_source = feature_source.loc[
@@ -1333,7 +1430,7 @@ def write_medallion(
         "as_of_date": as_of_date.isoformat(),
         "selected_ks": sorted(estimate_ids),
         "estimate_ids": {str(k): value for k, value in estimate_ids.items()},
-        "source_relation": "macro_loader.macro_features",
+        "source_relation": source_snapshot.source_relation,
         "source_rows": source_snapshot.fetched_rows,
         "source_latest_available_at_utc": source_snapshot.latest_available_at.isoformat(),
         "source_sha256": source_sha256,
