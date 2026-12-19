@@ -168,6 +168,46 @@ def test_pre_upgrade_custom_snapshot_is_recovered_only_for_its_verified_origin(
         medallion.write_bronze_snapshot(tmp_path, custom_id, cutoff, custom, source_hash)
 
 
+def test_pre_upgrade_interruption_replaces_orphan_bronze_manifest(tmp_path, monkeypatch) -> None:
+    cutoff = date(2026, 11, 3)
+    legacy = source_snapshot(count=10, as_of=cutoff)
+    custom = replace(legacy, source_relation="macro_loader.custom_features")
+    source_hash = pipeline._source_sha256(custom)
+    snapshot_id = pipeline._snapshot_run_id(source_hash, cutoff, custom.source_relation)
+    metadata_path = medallion._bronze_metadata_path(tmp_path, snapshot_id)
+    manifest_path = metadata_path.with_name("manifest.parquet")
+
+    def interrupt_metadata(path, _payload):
+        assert path == metadata_path
+        assert manifest_path.is_file()
+        raise OSError("interrupted before snapshot metadata")
+
+    # The old writer used the standard label and partition path for custom data.
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(medallion, "_atomic_bytes", interrupt_metadata)
+        with pytest.raises(OSError, match="interrupted before snapshot metadata"):
+            medallion.write_bronze_snapshot(tmp_path, snapshot_id, cutoff, legacy, source_hash)
+
+    assert not metadata_path.exists()
+    orphan = pd.read_parquet(manifest_path)
+    legacy_parts = {tmp_path / path: (tmp_path / path).read_bytes() for path in orphan["path"]}
+    assert len(legacy_parts) == 2
+
+    assert (
+        medallion.write_bronze_snapshot(tmp_path, snapshot_id, cutoff, custom, source_hash)
+        == metadata_path
+    )
+    manifest = pd.read_parquet(manifest_path)
+    assert manifest["month"].is_unique
+    assert manifest["row_count"].sum() == custom.fetched_rows
+    assert set(manifest["path"]).isdisjoint(orphan["path"])
+    assert all(path.read_bytes() == contents for path, contents in legacy_parts.items())
+    loaded_date, loaded, _ = medallion.load_bronze_snapshot(tmp_path, snapshot_id)
+    assert loaded_date == cutoff
+    assert loaded.source_relation == custom.source_relation
+    assert pipeline._source_sha256(loaded) == source_hash
+
+
 def test_active_bronze_snapshot_is_reused_and_verified(tmp_path, monkeypatch) -> None:
     from regime_engine.medallion import write_bronze_snapshot
 
